@@ -204,7 +204,7 @@ class BurstSamplingHypothesesUpdater:
             null_observation_penalty: Maximum evidence subtracted from a hypothesis
                 on a null observation when its nearest stored node is at distance 0.
                 The penalty scales linearly down to 0 at ``max_distance`` (typically
-                half the attention voxel size, or ``max_match_distance`` if unset).
+                the attention voxel size, or ``max_match_distance`` if unset).
                 Defaults to 5.0.
 
         Raises:
@@ -443,8 +443,8 @@ class BurstSamplingHypothesesUpdater:
             hypotheses: Already-displaced hypothesis space for ``graph_id``.
             graph_id: Identifier of the graph being updated.
             input_channel: Sensor channel for the null observation.
-            max_distance: Optional upper distance cutoff (e.g. half the
-                attention voxel size). Defaults to ``self.max_match_distance``.
+            max_distance: Optional upper distance cutoff (e.g. the attention
+                voxel size). Defaults to ``self.max_match_distance``.
 
         Returns:
             Tuple of updated hypotheses (or None if ``input_channel`` is not stored

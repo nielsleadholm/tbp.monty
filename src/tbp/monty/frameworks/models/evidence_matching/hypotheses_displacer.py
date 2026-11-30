@@ -319,8 +319,8 @@ class DefaultHypothesesDisplacer:
             hypotheses: Already-displaced hypotheses for ``graph_id``.
             graph_id: Identifier of the graph being queried.
             input_channel: Sensor channel to query in the graph.
-            max_distance: Optional upper distance cutoff (e.g. half the
-                attention voxel size). Defaults to ``self.max_match_distance``.
+            max_distance: Optional upper distance cutoff (e.g. the attention
+                voxel size). Defaults to ``self.max_match_distance``.
 
         Returns:
             Float array of shape (H,) with values in [0.0, 1.0].

@@ -631,7 +631,7 @@ def _run_eval_episode(
     use_null_observations: bool,
     max_steps: int = 300,
     max_matching_steps: int = 45,
-    voxel_size: float = 0.015,
+    voxel_size: float = 0.005,
 ) -> dict:
     """Evaluate on ``cup`` (front-facing, identical to ``mug`` body) and log traces.
 
@@ -789,7 +789,12 @@ def _run_eval_episode(
                         }
                         displacer = lm.hypotheses_updater._hypotheses_displacer
                         pred_mask = {
-                            k: displacer.predicts_surface(displaced[k], k, "patch")
+                            k: (
+                                displacer.surface_nearness(
+                                    displaced[k], k, "patch", max_distance=voxel_size
+                                )
+                                > 0
+                            )
                             for k in ("cup", "mug")
                         }
                         first_null_snapshot = {
@@ -887,7 +892,7 @@ def plot_cup_vs_mug(
         ax_jump.set_title(
             f"Jump to Expected Handle (Step {snap['step_idx']})\n"
             f"{miss_desc}\n"
-            f"Pruned: mug={n_rem_mug} hyps, cup={n_rem_cup} hyps",
+            f"Penalized: mug={n_rem_mug} hyps, cup={n_rem_cup} hyps",
             fontsize=9.5,
         )
     else:
@@ -946,13 +951,13 @@ def plot_cup_vs_mug(
                 s=55,
                 marker="X",
                 color="#d62728",
-                label="Removed hyp (mug predicted handle)",
+                label="Penalized hyp (mug predicted handle)",
                 zorder=5,
             )
     ax3d.set_xlabel("X (cup left, mug right)")
     ax3d.set_ylabel("Z")
     ax3d.set_zlabel("Y (up)")
-    ax3d.set_title("Learned 3D Graphs & Null-Step Pruning", fontsize=10)
+    ax3d.set_title("Learned 3D Graphs & Null-Step Penalties", fontsize=10)
     ax3d.legend(loc="upper left", fontsize=7.5)
     ax3d.view_init(elev=18, azim=-60)
 

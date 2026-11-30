@@ -118,8 +118,8 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
             hypotheses: Already-displaced hypothesis space for the graph.
             graph_id: ID of the graph being updated.
             input_channel: Sensor channel for the null observation.
-            max_distance: Optional upper distance cutoff (e.g. half the
-                attention voxel size). Defaults to ``max_match_distance``.
+            max_distance: Optional upper distance cutoff (e.g. the attention
+                voxel size). Defaults to ``max_match_distance``.
 
         Returns:
             Updated hypothesis space (or None if channel unavailable) and telemetry.
