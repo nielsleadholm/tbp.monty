@@ -93,6 +93,24 @@ class HypothesesDisplacer(Protocol):
         """
         ...
 
+    def predicts_surface(
+        self,
+        hypotheses: Hypotheses,
+        graph_id: str,
+        input_channel: str,
+    ) -> npt.NDArray[np.bool_]:
+        """Return whether each hypothesis predicts a surface within max_match_distance.
+
+        Args:
+            hypotheses: Already-displaced hypotheses for ``graph_id``.
+            graph_id: Identifier of the graph being queried.
+            input_channel: Sensor channel to query in the graph.
+
+        Returns:
+            Boolean array of shape (H,).
+        """
+        ...
+
 
 class DefaultHypothesesDisplacer:
     def __init__(
@@ -228,6 +246,38 @@ class DefaultHypothesesDisplacer:
             poses=hypotheses.poses,
             possible=hypotheses.possible,
         ), HypothesisDisplacerTelemetry(mlh_prediction_error=mlh_prediction_error)
+
+    def predicts_surface(
+        self,
+        hypotheses: Hypotheses,
+        graph_id: str,
+        input_channel: str,
+    ) -> npt.NDArray[np.bool_]:
+        """Return whether each hypothesis predicts a surface within max_match_distance.
+
+        Uses Euclidean nearest-neighbor distance against the stored nodes of
+        ``input_channel`` in ``graph_id``.
+
+        Args:
+            hypotheses: Already-displaced hypotheses for ``graph_id``.
+            graph_id: Identifier of the graph being queried.
+            input_channel: Sensor channel to query in the graph.
+
+        Returns:
+            Boolean array of shape (H,) where True indicates at least one stored
+            node lies within ``self.max_match_distance`` of the hypothesis location.
+        """
+        if hypotheses.count == 0:
+            return np.empty(0, dtype=bool)
+        graph = self.graph_memory.get_graph(graph_id, input_channel)
+        dists = graph.find_nearest_neighbors(
+            hypotheses.locations,
+            num_neighbors=1,
+            return_distance=True,
+        )
+        return (
+            np.asarray(dists, dtype=np.float64).reshape(-1) <= self.max_match_distance
+        )
 
     def _calculate_evidence_for_new_locations(
         self,

@@ -40,7 +40,7 @@ from tbp.monty.frameworks.utils.spatial_arithmetics import (
 )
 from tbp.monty.geometry import Rotation
 from tbp.monty.memento import Memento
-from tbp.monty.runtime import is_location_only_step
+from tbp.monty.runtime import is_location_only_step, is_null_observation_step
 from tbp.monty.telemetry.schemas import TelemetryEvent
 
 __all__ = ["GraphLM", "GraphMemory", "MontyForGraphMatching"]
@@ -176,7 +176,10 @@ class MontyForGraphMatching(MontyBase):
                     logger.debug(f"Stepping learning module {i}")
 
                 self.learning_modules[i].add_lm_processing_to_buffer_stats(
-                    lm_processed=not is_location_only_step(sensory_inputs)
+                    lm_processed=(
+                        not is_location_only_step(sensory_inputs)
+                        or is_null_observation_step(sensory_inputs)
+                    )
                 )
             else:
                 if self.step_type == "matching_step":
@@ -352,6 +355,12 @@ class MontyForGraphMatching(MontyBase):
         changing this
         TODO: Add unit tests for this
         """
+        if is_null_observation_step(sensory_inputs):
+            lm.stepwise_target_object = "null_observation"
+            logger.debug("Stepwise target: null_observation")
+            lm.stepwise_targets_list.append(lm.stepwise_target_object)
+            return
+
         try:
             lm.stepwise_target_object = self.semantic_id_to_label[
                 SemanticID(sensory_inputs[0]._semantic_id)
@@ -587,6 +596,7 @@ class GraphLM(LearningModule):
             return AttentionRegion.uniform(
                 locations=np.array([goal.location for goal in self._goals]),
                 weight=AttentionRegion.MAX_WEIGHT,
+                top_down=True,
             )
         return AttentionRegion.empty()
 

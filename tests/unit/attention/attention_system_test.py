@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import ANY, MagicMock, patch, sentinel
 
 import hypothesis
+import numpy as np
 import pandas as pd
 from hypothesis import given
 
@@ -20,8 +21,12 @@ from tbp.monty.attention.attention_system import (
     DefaultAttentionSystem,
     NoopAttentionSystem,
 )
+from tbp.monty.attention.null_observation import TopDownNullObservationPolicy
+from tbp.monty.attention.percept_filter import HardPerceptFilter
+from tbp.monty.attention.telemetry import DefaultAttentionSystemTelemetry
 from tbp.monty.attention.voxel_grid import VoxelGrid
-from tbp.monty.cmp import Goal
+from tbp.monty.cmp import Goal, Message, NullMessage
+from tbp.monty.geometry import SurfacePoseVectors
 from tests.strategies.cmp import attention_regions, goals
 from tests.unit.attention import strategies
 
@@ -51,6 +56,11 @@ class NoopAttentionSystemTest(unittest.TestCase):
         system = NoopAttentionSystem()
         memento = system.state_dict()
         self.assertDictEqual(memento, {})
+
+    def test_attend_returns_percepts_unchanged(self) -> None:
+        system = NoopAttentionSystem()
+        percepts = [sentinel.p1, sentinel.p2]
+        self.assertListEqual(system.attend(percepts), percepts)
 
 
 class DefaultAttentionSystemTest(unittest.TestCase):
@@ -112,6 +122,7 @@ class DefaultAttentionSystemTest(unittest.TestCase):
             system._voxel_size,
             mock_region.locations,
             mock_region.weights,
+            mock_region.top_down,
         )
 
     @given(voxel_grid=strategies.default_voxel_grid())
@@ -286,3 +297,54 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         state = system.state_dict()
         self.assertIn("telemetry", state)
         self.assertEqual(state["telemetry"], mock_telemetry.state_dict.return_value)
+
+    def test_attend_end_to_end_top_down_miss_and_hit_and_percept_filter(self) -> None:
+        def make_msg(loc: list[float], sender_id: str = "patch") -> Message:
+            return Message(
+                location=np.array(loc, dtype=np.float64),
+                morphological_features={
+                    "pose_vectors": SurfacePoseVectors(np.eye(3)),
+                    "pose_fully_defined": True,
+                },
+                non_morphological_features={},
+                confidence=1.0,
+                pass_message=True,
+                sender_id=sender_id,
+                sender_type="SM",
+                process_features_in_lm=True,
+            )
+
+        telemetry = DefaultAttentionSystemTelemetry()
+        system = DefaultAttentionSystem(
+            voxel_size=0.01,
+            percept_filter=HardPerceptFilter(),
+            null_observation_policy=TopDownNullObservationPolicy(),
+            telemetry=telemetry,
+        )
+
+        # Step 1: propose both a bottom-up and top-down region in the same voxel.
+        td_region = AttentionRegion.uniform(
+            [[0.015, 0.015, 0.015]], weight=1.0, top_down=True
+        )
+        bu_region = AttentionRegion.uniform(
+            [[0.015, 0.015, 0.015], [0.055, 0.055, 0.055]],
+            weight=0.5,
+            top_down=False,
+        )
+        system.step([], [bu_region, td_region])
+        # Pooling uses `any` for top_down -> (1, 1, 1) is top-down, (5, 5, 5) is not.
+        self.assertEqual(list(system._grid.top_down_voxels().index), [(1, 1, 1)])
+
+        # Attend with a percept landing in the bottom-up voxel -> miss -> NullMessage!
+        out = system.attend([make_msg([0.055, 0.055, 0.055])])
+        self.assertEqual(len(out), 1)
+        self.assertIsInstance(out[0], NullMessage)
+        np.testing.assert_allclose(out[0].location, np.array([0.015, 0.015, 0.015]))
+
+        # Tag was consumed -> second attend with out-of-grid percept falls through
+        # to HardPerceptFilter instead of emitting another NullMessage.
+        out2 = system.attend([make_msg([0.995, 0.995, 0.995])])
+        self.assertEqual(len(out2), 1)
+        self.assertFalse(out2[0].is_null())
+        self.assertFalse(out2[0].process_features_in_lm)
+        self.assertEqual(telemetry.state_dict()["percept_filtering"], [["patch"]])

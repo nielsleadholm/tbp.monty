@@ -14,8 +14,13 @@ from unittest.mock import MagicMock, patch, sentinel
 import numpy as np
 from hypothesis import given
 
-from tbp.monty.cmp import AttentionRegion, Goal
-from tbp.monty.frameworks.models.graph_matching import GraphLM, GraphMemory
+from tbp.monty.cmp import AttentionRegion, Goal, NullMessage
+from tbp.monty.frameworks.agents import AgentID
+from tbp.monty.frameworks.models.graph_matching import (
+    GraphLM,
+    GraphMemory,
+    MontyForGraphMatching,
+)
 from tests.strategies.arrays import float64_array
 from tests.strategies.cmp import goals
 
@@ -66,6 +71,7 @@ class GraphLMProposeRegionTest(unittest.TestCase):
             assert g.location is not None, "Goal location should not be None"
             np.testing.assert_array_equal(proposed_region.locations[i], g.location)
             self.assertEqual(proposed_region.weights[i], AttentionRegion.MAX_WEIGHT)
+            self.assertTrue(proposed_region.top_down[i])
 
     def test_returns_empty_attention_region_if_has_no_goals(self) -> None:
         lm = GraphLM()
@@ -188,3 +194,32 @@ class GraphMemoryUpdateMemoryTest(unittest.TestCase):
             sentinel.input_channel,
         )
         gm._extend_graph.assert_not_called()
+
+
+class MontyForGraphMatchingNullStepTest(unittest.TestCase):
+    def test_step_learning_modules_records_lm_processed_and_null_target(self) -> None:
+        sm = MagicMock()
+        sm.sensor_module_id = "patch"
+        lm = MagicMock()
+        lm.learning_module_id = "LM_0"
+        lm.stepwise_targets_list = []
+
+        monty = MontyForGraphMatching(
+            sensor_modules=[sm],
+            learning_modules=[lm],
+            motor_system=MagicMock(),
+            sm_to_agent_dict={"patch": AgentID("agent_id_0")},
+            sm_to_lm_matrix=[[0]],
+            lm_to_lm_matrix=None,
+            lm_to_lm_vote_matrix=None,
+        )
+        null_msg = NullMessage(location=np.array([0.1, 0.2, 0.3]), sender_id="patch")
+        monty._attended_percepts = [null_msg]
+        monty.learning_module_outputs = []
+
+        monty._step_learning_modules(MagicMock())
+
+        lm.matching_step.assert_called_once()
+        lm.add_lm_processing_to_buffer_stats.assert_called_once_with(lm_processed=True)
+        self.assertEqual(lm.stepwise_target_object, "null_observation")
+        self.assertEqual(lm.stepwise_targets_list, ["null_observation"])

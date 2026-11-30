@@ -20,8 +20,11 @@ from hypothesis import given
 from hypothesis import strategies as st
 from omegaconf import OmegaConf
 
-from tbp.monty.cmp import Message
+from tbp.monty.cmp import Message, NullMessage
 from tbp.monty.frameworks.experiments.mode import ExperimentMode
+from tbp.monty.frameworks.models.evidence_matching.burst_sampling import (
+    BurstSamplingHypothesesUpdater,
+)
 from tbp.monty.frameworks.models.evidence_matching.learning_module import (
     EvidenceGraphLM,
 )
@@ -1012,3 +1015,250 @@ class MlhOnModelTest(unittest.TestCase):
             self.assertEqual(kwargs, {"num_neighbors": 1, "return_distance": True})
 
         self.assertEqual(on_model, mlh_on_model_case.mlh_on_model)
+
+
+class EvidenceLMNullObservationTest(BaseGraphTest):
+    def _make_stem_obs(self, y_values: list[float]) -> list[Message]:
+        """Build synthetic stem observations along Y with distinct hue per node.
+
+        Returns:
+            List of synthetic sensor-module messages.
+        """
+        obs = []
+        for y in y_values:
+            hue = float((y / 5.0) % 1.0)
+            obs.append(
+                Message(
+                    location=np.array([0.0, float(y), 0.0]),
+                    morphological_features={
+                        "pose_vectors": SurfacePoseVectors(
+                            np.array(
+                                [
+                                    [0.0, 0.0, 1.0],
+                                    [0.0, 1.0, 0.0],
+                                    [-1.0, 0.0, 0.0],
+                                ]
+                            )
+                        ),
+                        "pose_fully_defined": True,
+                        "on_object": 1,
+                    },
+                    non_morphological_features={
+                        "principal_curvatures_log": [0.0, 0.5],
+                        "hsv": [hue, 1.0, 1.0],
+                    },
+                    confidence=1.0,
+                    pass_message=True,
+                    process_features_in_lm=True,
+                    sender_id="patch",
+                    sender_type="SM",
+                )
+            )
+        return obs
+
+    def _build_i_vs_dotless_i_lm(
+        self,
+        *,
+        gsg: EvidenceGoalGenerator | None = None,
+        deletion_trigger_slope: float = -np.inf,
+    ) -> EvidenceGraphLM:
+        """Train EvidenceGraphLM on dotless-i (new_object0) and 'i' (new_object1).
+
+        Returns:
+            Trained EvidenceGraphLM configured with BurstSamplingHypothesesUpdater.
+        """
+        dotless_i_obs = self._make_stem_obs([0.0, 1.0, 2.0, 3.0])
+        dotted_i_obs = self._make_stem_obs([0.0, 1.0, 2.0, 3.0, 4.5])
+
+        graph_lm = EvidenceGraphLM(
+            max_match_distance=0.25,
+            tolerances={
+                "patch": {
+                    "hsv": [0.1, 1.0, 1.0],
+                    "principal_curvatures_log": [1.0, 1.0],
+                }
+            },
+            feature_weights={"patch": {"hsv": np.array([1.0, 0.0, 0.0])}},
+            max_graph_size=10.0,
+            gsg=gsg,
+            use_multithreading=False,
+            hypotheses_updater_class=BurstSamplingHypothesesUpdater,
+            hypotheses_updater_args=dict(
+                sampling_multiplier=2.0,
+                deletion_trigger_slope=deletion_trigger_slope,
+                sampling_burst_duration=1,
+                burst_trigger_slope=1.0,
+                initial_possible_poses="informed",
+            ),
+        )
+        graph_lm.mode = ExperimentMode.TRAIN
+
+        # Learn dotless-i as new_object0
+        for obs in dotless_i_obs:
+            graph_lm.exploratory_step(self.ctx, [obs])
+        graph_lm.detected_object = "new_object0"
+        graph_lm.detected_rotation_r = None
+        graph_lm.buffer.stats["detected_location_rel_body"] = (
+            graph_lm.buffer.current_location()
+        )
+        graph_lm.update_ltm_from_stm()
+        graph_lm.fixme_update_ground_truth()
+
+        # Learn 'i' as new_object1
+        obj_two = copy.deepcopy(self.placeholder_target)
+        obj_two.object_name = "new_object1"
+        graph_lm.reset_stm()
+        graph_lm.fixme_reset_ground_truth(primary_target=obj_two)
+        for obs in dotted_i_obs:
+            graph_lm.exploratory_step(self.ctx, [obs])
+        graph_lm.detected_object = "new_object1"
+        graph_lm.detected_rotation_r = None
+        graph_lm.buffer.stats["detected_location_rel_body"] = (
+            graph_lm.buffer.current_location()
+        )
+        graph_lm.update_ltm_from_stm()
+        graph_lm.fixme_update_ground_truth()
+
+        graph_lm.mode = ExperimentMode.EVAL
+        graph_lm.reset_stm()
+        graph_lm.fixme_reset_ground_truth(primary_target=self.placeholder_target)
+        return graph_lm
+
+    def test_i_vs_dotless_i_null_at_dot_prunes_i_and_preserves_dotless_i(
+        self,
+    ) -> None:
+        gsg = EvidenceGoalGenerator(
+            parent_lm=None,
+            elapsed_steps_factor=10,
+            min_post_goal_success_steps=5,
+            x_percent_scale_factor=0.75,
+        )
+        lm = self._build_i_vs_dotless_i_lm(gsg=gsg)
+        stem_obs = self._make_stem_obs([0.0, 1.0, 2.0, 3.0])
+
+        # Walk up the stem of dotless-i: both objects accumulate equal MLH evidence.
+        for obs in stem_obs:
+            lm.add_lm_processing_to_buffer_stats(lm_processed=True)
+            lm.matching_step(self.ctx, [obs])
+
+        ev_dotless_before = lm._hypotheses["new_object0"].evidence.copy()
+        ev_dotted_before = lm._hypotheses["new_object1"].evidence.copy()
+        self.assertAlmostEqual(
+            float(np.max(ev_dotless_before)),
+            float(np.max(ev_dotted_before)),
+            places=6,
+        )
+
+        # Compute how many displaced 'i' hypotheses will predict the dot at (0, 4.5, 0).
+        null_loc = np.array([0.0, 4.5, 0.0])
+        disp = null_loc - lm.buffer.last_location
+        displaced_i = lm.hypotheses_updater.displace_hypotheses(
+            lm._hypotheses["new_object1"], disp, "new_object1"
+        )
+        expected_removed_i = int(
+            np.sum(
+                lm.hypotheses_updater._hypotheses_displacer.predicts_surface(
+                    displaced_i, "new_object1", "patch"
+                )
+            )
+        )
+        self.assertGreater(expected_removed_i, 0)
+        count_i_before = lm._hypotheses["new_object1"].count
+        count_dotless_before = lm._hypotheses["new_object0"].count
+
+        # Feed NullMessage at the dot location.
+        null_msg = NullMessage(location=null_loc, sender_id="patch")
+        lm.add_lm_processing_to_buffer_stats(lm_processed=True)
+        lm.matching_step(self.ctx, [null_msg])
+
+        # 'i' hypotheses predicting the dot were removed.
+        self.assertEqual(
+            lm._hypotheses["new_object1"].count,
+            count_i_before - expected_removed_i,
+        )
+        # All dotless-i hypotheses survived with unchanged evidence.
+        self.assertEqual(lm._hypotheses["new_object0"].count, count_dotless_before)
+        np.testing.assert_array_equal(
+            lm._hypotheses["new_object0"].evidence, ev_dotless_before
+        )
+        # MLH is now dotless-i (new_object0).
+        self.assertEqual(lm.current_mlh["graph_id"], "new_object0")
+        self.assertGreater(
+            float(np.max(lm._hypotheses["new_object0"].evidence)),
+            float(np.max(lm._hypotheses["new_object1"].evidence)),
+        )
+
+        # Buffer & voting invariants on a null step:
+        self.assertFalse(lm.buffer.get_currently_on_object())
+        np.testing.assert_array_equal(lm.buffer.last_location, null_loc)
+        # Null location must not appear in on-object locations (never learned).
+        on_obj_locs = lm.buffer.get_all_locations_on_object()
+        self.assertEqual(len(on_obj_locs), len(stem_obs))
+        self.assertFalse(np.any(np.all(np.isclose(on_obj_locs, null_loc), axis=1)))
+        # Null step recorded in buffer stats; LM does not vote on a null step.
+        self.assertEqual(
+            lm.buffer.stats["null_observation_steps"],
+            [False, False, False, False, True],
+        )
+        self.assertIsNone(lm.send_out_vote())
+
+        # Continue observing stem after moving back onto dotless-i: evidence rises.
+        mlh_ev_before_return = float(np.max(lm._hypotheses["new_object0"].evidence))
+        for obs in self._make_stem_obs([2.0, 1.0, 0.0]):
+            lm.add_lm_processing_to_buffer_stats(lm_processed=True)
+            lm.matching_step(self.ctx, [obs])
+        self.assertEqual(lm.current_mlh["graph_id"], "new_object0")
+        self.assertGreater(
+            float(np.max(lm._hypotheses["new_object0"].evidence)),
+            mlh_ev_before_return,
+        )
+        # Voting is re-enabled on regular steps.
+        self.assertIsNotNone(lm.send_out_vote())
+
+    def test_i_vs_dotless_i_controls_empty_space_and_on_stem(self) -> None:
+        # Control 1: null far away where neither dotless-i nor 'i' predicts a
+        # surface -> no hypothesis removed anywhere.
+        lm = self._build_i_vs_dotless_i_lm()
+        for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
+            lm.add_lm_processing_to_buffer_stats(lm_processed=True)
+            lm.matching_step(self.ctx, [obs])
+
+        counts_before = {gid: h.count for gid, h in lm._hypotheses.items()}
+        ev_before = {gid: h.evidence.copy() for gid, h in lm._hypotheses.items()}
+        lm.add_lm_processing_to_buffer_stats(lm_processed=True)
+        lm.matching_step(
+            self.ctx,
+            [NullMessage(location=np.array([10.0, 10.0, 10.0]), sender_id="patch")],
+        )
+        for gid, expected_count in counts_before.items():
+            self.assertEqual(lm._hypotheses[gid].count, expected_count)
+            np.testing.assert_array_equal(
+                lm._hypotheses[gid].evidence, ev_before[gid]
+            )
+
+        # Control 2: null on the stem itself (0, 2, 0) -> aligned hypotheses of
+        # BOTH dotless-i and 'i' are removed.
+        lm2 = self._build_i_vs_dotless_i_lm()
+        for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
+            lm2.add_lm_processing_to_buffer_stats(lm_processed=True)
+            lm2.matching_step(self.ctx, [obs])
+
+        max_before_0 = float(np.max(lm2._hypotheses["new_object0"].evidence))
+        max_before_1 = float(np.max(lm2._hypotheses["new_object1"].evidence))
+        count_before_0 = lm2._hypotheses["new_object0"].count
+        count_before_1 = lm2._hypotheses["new_object1"].count
+
+        lm2.add_lm_processing_to_buffer_stats(lm_processed=True)
+        lm2.matching_step(
+            self.ctx,
+            [NullMessage(location=np.array([0.0, 2.0, 0.0]), sender_id="patch")],
+        )
+        self.assertLess(lm2._hypotheses["new_object0"].count, count_before_0)
+        self.assertLess(lm2._hypotheses["new_object1"].count, count_before_1)
+        # The aligned MLH of both objects predicted the stem node and was removed.
+        self.assertLess(
+            float(np.max(lm2._hypotheses["new_object0"].evidence)), max_before_0
+        )
+        self.assertLess(
+            float(np.max(lm2._hypotheses["new_object1"].evidence)), max_before_1
+        )

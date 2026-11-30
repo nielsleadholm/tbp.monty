@@ -1062,3 +1062,149 @@ class BurstSamplingSampleFromChannelTest(TestCase):
                 input_channel=MagicMock(),
             )
         self.assertIn("Unsupported pose_vector type:", str(error.exception))
+
+
+class BurstSamplingNullObservationTest(TestCase):
+    def _make_updater(
+        self,
+        *,
+        include_telemetry: bool = False,
+        deletion_trigger_slope: float = 0.5,
+    ) -> tuple[BurstSamplingHypothesesUpdater, Mock]:
+        mock_graph_memory = Mock()
+        mock_graph_memory.get_input_channels_in_graph = Mock(return_value=["patch"])
+        updater = BurstSamplingHypothesesUpdater(
+            feature_weights={},
+            graph_memory=mock_graph_memory,
+            max_match_distance=0.05,
+            tolerances={},
+            evidence_threshold_config="all",
+            deletion_trigger_slope=deletion_trigger_slope,
+            include_telemetry=include_telemetry,
+        )
+        return updater, mock_graph_memory
+
+    def test_removes_predicting_hyps_regardless_of_age_or_slope_and_clamps_survivors(
+        self,
+    ) -> None:
+        updater, _ = self._make_updater(include_telemetry=True)
+        # Set up 4 young hypotheses (age 1 < min_age=5) with high evidence
+        hyps = Hypotheses(
+            evidence=np.array([10.0, 5.0, 8.0, 3.0]),
+            locations=np.array(
+                [
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [2.0, 0.0, 0.0],
+                    [3.0, 0.0, 0.0],
+                ]
+            ),
+            poses=np.tile(np.eye(3), (4, 1, 1)),
+            possible=np.array([True, False, True, False]),
+        )
+        tracker = EvidenceSlopeTracker(window_size=10, min_age=5)
+        tracker.add_hyp(4)
+        tracker.update(hyps.evidence, num_channels=1)
+        updater.evidence_slope_trackers["obj0"] = tracker
+
+        # Hypotheses 0 (the MLH!) and 2 predict a surface; 1 and 3 do not.
+        updater._hypotheses_displacer = Mock()
+        updater._hypotheses_displacer.predicts_surface = Mock(
+            return_value=np.array([True, False, True, False])
+        )
+        updater.sampling_burst_steps = 3
+
+        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+
+        assert updated is not None
+        assert telemetry is not None
+        # Only hypotheses 1 and 3 survive, with unchanged evidence.
+        self.assertEqual(updated.count, 2)
+        np.testing.assert_array_equal(updated.evidence, np.array([5.0, 3.0]))
+        np.testing.assert_array_equal(
+            updated.locations, np.array([[1.0, 0.0, 0.0], [3.0, 0.0, 0.0]])
+        )
+        # Tracker stays in sync with surviving count and ages incremented.
+        self.assertEqual(tracker.total_size(), 2)
+        np.testing.assert_array_equal(tracker.hyp_ages(), np.array([2, 2]))
+        # Burst steps were NOT consumed.
+        self.assertEqual(updater.sampling_burst_steps, 3)
+        # Telemetry reports removed ids and MLH prediction error = 1.0 (MLH removed).
+        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([0, 2]))
+        np.testing.assert_array_equal(telemetry["removed_ids"], np.array([0, 2]))
+        self.assertEqual(len(telemetry["added_ids"]), 0)
+        self.assertEqual(
+            telemetry["displacer_telemetry"]["mlh_prediction_error"], 1.0
+        )
+
+    def test_mlh_clamped_gives_zero_prediction_error(self) -> None:
+        updater, _ = self._make_updater(include_telemetry=False)
+        hyps = Hypotheses(
+            evidence=np.array([10.0, 2.0]),
+            locations=np.zeros((2, 3)),
+            poses=np.tile(np.eye(3), (2, 1, 1)),
+            possible=np.array([True, False]),
+        )
+        tracker = EvidenceSlopeTracker()
+        tracker.add_hyp(2)
+        tracker.update(hyps.evidence, num_channels=1)
+        updater.evidence_slope_trackers["obj0"] = tracker
+        updater._hypotheses_displacer = Mock()
+        updater._hypotheses_displacer.predicts_surface = Mock(
+            return_value=np.array([False, True])
+        )
+
+        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+
+        assert updated is not None
+        assert telemetry is not None
+        self.assertEqual(updated.count, 1)
+        self.assertEqual(updated.evidence[0], 10.0)
+        self.assertEqual(telemetry["mlh_prediction_error"], 0.0)
+        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([1]))
+
+    def test_unavailable_channel_returns_none(self) -> None:
+        updater, mock_gm = self._make_updater()
+        mock_gm.get_input_channels_in_graph.return_value = ["other_channel"]
+        hyps = Hypotheses(
+            evidence=np.array([1.0]),
+            locations=np.zeros((1, 3)),
+            poses=np.eye(3).reshape(1, 3, 3),
+            possible=np.array([False]),
+        )
+        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+        self.assertIsNone(updated)
+        self.assertEqual(telemetry, {})
+
+    def test_all_hypotheses_removed_produces_empty_and_allows_later_burst(
+        self,
+    ) -> None:
+        updater, _ = self._make_updater()
+        hyps = Hypotheses(
+            evidence=np.array([5.0, 4.0]),
+            locations=np.zeros((2, 3)),
+            poses=np.tile(np.eye(3), (2, 1, 1)),
+            possible=np.array([True, False]),
+        )
+        tracker = EvidenceSlopeTracker()
+        tracker.add_hyp(2)
+        tracker.update(hyps.evidence, num_channels=1)
+        updater.evidence_slope_trackers["obj0"] = tracker
+        updater._hypotheses_displacer = Mock()
+        updater._hypotheses_displacer.predicts_surface = Mock(
+            return_value=np.array([True, True])
+        )
+
+        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+
+        assert updated is not None
+        assert telemetry is not None
+        self.assertEqual(updated.count, 0)
+        self.assertEqual(tracker.total_size(), 0)
+        self.assertEqual(telemetry["mlh_prediction_error"], 1.0)
+        # Because max global slope is now -inf <= burst_trigger_slope, entering the
+        # context manager on the next regular step triggers a new sampling burst.
+        with updater:
+            self.assertEqual(
+                updater.sampling_burst_steps, updater.sampling_burst_duration
+            )

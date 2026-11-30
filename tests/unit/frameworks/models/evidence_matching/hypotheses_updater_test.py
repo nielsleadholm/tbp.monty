@@ -15,6 +15,7 @@ from unittest.mock import ANY, MagicMock, patch, sentinel
 import numpy as np
 from hypothesis import given
 
+from tbp.monty.frameworks.models.evidence_matching.hypotheses import Hypotheses
 from tbp.monty.frameworks.models.evidence_matching.hypotheses_updater import (
     DefaultHypothesesUpdater,
 )
@@ -165,3 +166,43 @@ class DefaultHypothesesUpdaterGetAllInformedPosesTest(TestCase):
                 input_channel=MagicMock(),
             )
         self.assertIn("Unsupported pose_vector type:", str(error.exception))
+
+
+class DefaultHypothesesUpdaterNullObservationTest(TestCase):
+    def test_process_null_observation_warns_once_per_episode_and_returns_unchanged(
+        self,
+    ) -> None:
+        updater = DefaultHypothesesUpdater(
+            feature_weights={},
+            graph_memory=MagicMock(),
+            max_match_distance=0.01,
+            tolerances={},
+        )
+        hyps = Hypotheses(
+            evidence=np.array([1.0, 2.0]),
+            locations=np.zeros((2, 3)),
+            poses=np.tile(np.eye(3), (2, 1, 1)),
+            possible=np.array([False, True]),
+        )
+
+        with self.assertLogs(
+            "tbp.monty.frameworks.models.evidence_matching.hypotheses_updater",
+            level="WARNING",
+        ) as logs:
+            out1, tel1 = updater.process_null_observation(hyps, "obj0", "patch")
+            out2, tel2 = updater.process_null_observation(hyps, "obj0", "patch")
+
+        self.assertIs(out1, hyps)
+        self.assertIs(out2, hyps)
+        self.assertEqual(tel1, {"mlh_prediction_error": None})
+        self.assertEqual(tel2, {"mlh_prediction_error": None})
+        self.assertEqual(len(logs.records), 1)
+
+        # After reset, warns once again.
+        updater.reset()
+        with self.assertLogs(
+            "tbp.monty.frameworks.models.evidence_matching.hypotheses_updater",
+            level="WARNING",
+        ) as logs_after_reset:
+            updater.process_null_observation(hyps, "obj0", "patch")
+        self.assertEqual(len(logs_after_reset.records), 1)

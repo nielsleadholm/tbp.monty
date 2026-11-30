@@ -390,3 +390,80 @@ class ObjectPoseEvidenceTest(TestCase):
         np.testing.assert_allclose(
             result, expected_evidence, atol=DEFAULT_TOLERANCE, rtol=DEFAULT_TOLERANCE
         )
+
+
+class PredictsSurfaceTest(TestCase):
+    def _make_displacer(
+        self, channel_nodes: dict[str, np.ndarray], max_match_distance: float = 0.01
+    ) -> DefaultHypothesesDisplacer:
+        graph_memory = Mock()
+        graphs = {}
+        for ch, nodes in channel_nodes.items():
+            tree = KDTree(nodes)
+            graph = Mock()
+            graph.find_nearest_neighbors = Mock(
+                side_effect=lambda locs,
+                num_neighbors=1,
+                return_distance=False,
+                t=tree: (
+                    t.query(locs, k=num_neighbors)[0]
+                    if return_distance
+                    else t.query(locs, k=num_neighbors)[1]
+                )
+            )
+            graphs[ch] = graph
+        graph_memory.get_graph = Mock(
+            side_effect=lambda _graph_id, ch: graphs[ch]
+        )
+        return DefaultHypothesesDisplacer(
+            feature_weights={},
+            graph_memory=graph_memory,
+            max_match_distance=max_match_distance,
+            feature_evidence_scorer=Mock(),
+        )
+
+    def test_predicts_surface_inside_boundary_outside_and_empty(self) -> None:
+        displacer = self._make_displacer(
+            {"patch": np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])},
+            max_match_distance=0.05,
+        )
+        hyps = Hypotheses(
+            evidence=np.array([1.0, 1.0, 1.0, 1.0]),
+            locations=np.array(
+                [
+                    [0.0, 0.0, 0.0],  # exact node (dist = 0)
+                    [0.05, 0.0, 0.0],  # exact boundary (dist == max_match_distance)
+                    [0.051, 0.0, 0.0],  # just outside
+                    [0.5, 0.5, 0.5],  # far away
+                ]
+            ),
+            poses=np.tile(np.eye(3), (4, 1, 1)),
+            possible=np.zeros(4, dtype=bool),
+        )
+        mask = displacer.predicts_surface(hyps, "obj0", "patch")
+        np.testing.assert_array_equal(mask, np.array([True, True, False, False]))
+
+        empty_mask = displacer.predicts_surface(Hypotheses.empty(), "obj0", "patch")
+        self.assertEqual(empty_mask.shape, (0,))
+        self.assertEqual(empty_mask.dtype, np.bool_)
+
+    def test_predicts_surface_consults_only_requested_channel(self) -> None:
+        displacer = self._make_displacer(
+            {
+                "channel_a": np.array([[0.0, 0.0, 0.0]]),
+                "channel_b": np.array([[5.0, 5.0, 5.0]]),
+            },
+            max_match_distance=0.1,
+        )
+        hyps = Hypotheses(
+            evidence=np.array([1.0]),
+            locations=np.array([[0.0, 0.0, 0.0]]),
+            poses=np.eye(3).reshape(1, 3, 3),
+            possible=np.array([False]),
+        )
+        np.testing.assert_array_equal(
+            displacer.predicts_surface(hyps, "obj0", "channel_a"), np.array([True])
+        )
+        np.testing.assert_array_equal(
+            displacer.predicts_surface(hyps, "obj0", "channel_b"), np.array([False])
+        )

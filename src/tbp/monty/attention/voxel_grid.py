@@ -8,6 +8,8 @@
 # https://opensource.org/licenses/MIT.
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
@@ -51,8 +53,9 @@ def voxelize_and_bin_points(
     voxel_size: float,
     points: npt.NDArray[np.floating],
     weights: npt.NDArray[np.floating],
+    top_down: npt.NDArray[np.bool_] | None = None,
 ) -> pd.DataFrame:
-    """Tabulate each point's voxel alongside its weight.
+    """Tabulate each point's voxel alongside its weight and top-down flag.
 
     The table is the input to per-voxel aggregation: grouping it by
     ``voxel`` bins the points, with each group's index giving the indices
@@ -62,27 +65,44 @@ def voxelize_and_bin_points(
         voxel_size: Edge length of a voxel.
         points: An (N, 3) array of points.
         weights: An (N,) array of weights, aligned with ``points``.
+        top_down: Optional (N,) boolean array indicating top-down expectations,
+            aligned with ``points``. Defaults to all False.
 
     Raises:
-        ValueError: If ``weights`` is not an (N,) array.
+        ValueError: If ``weights`` or ``top_down`` is not an (N,) array.
 
     Returns:
-        A frame with one row per point, holding the point's ``voxel`` and
-        ``weight``.
+        A frame with one row per point, holding the point's ``voxel``,
+        ``weight``, and ``top_down`` flag.
     """
     if weights.ndim != 1:
         raise ValueError(f"weights must be of shape (N,), got {weights.shape}.")
 
     voxels = voxelize_points(voxel_size, points)
-    return pd.DataFrame({"voxel": voxels, "weight": weights})
+    if top_down is None:
+        top_down_arr = np.zeros(len(weights), dtype=bool)
+    else:
+        top_down_arr = np.asarray(top_down, dtype=bool)
+        if top_down_arr.ndim != 1:
+            raise ValueError(
+                f"top_down must be of shape (N,), got {top_down_arr.shape}."
+            )
+        if len(top_down_arr) != len(weights):
+            raise ValueError(
+                "weights and top_down must have the same length, "
+                f"got {len(weights)} weights and {len(top_down_arr)} top_down flags."
+            )
+    return pd.DataFrame(
+        {"voxel": voxels, "weight": weights, "top_down": top_down_arr}
+    )
 
 
 class VoxelGrid:
     """A sparse grid of per-voxel features over 3D space.
 
     Backed by a pandas DataFrame whose rows are the occupied voxels -- an
-    (x, y, z) integer MultiIndex of voxel coordinates (lower corners) -- and
-    a "weight" column.
+    (x, y, z) integer MultiIndex of voxel coordinates (lower corners) -- with
+    ``weight`` and ``top_down`` columns.
     """
 
     _voxel_size: float
@@ -90,7 +110,12 @@ class VoxelGrid:
 
     @classmethod
     def empty(cls, voxel_size: float) -> VoxelGrid:
-        return VoxelGrid(voxel_size, [], np.array([], dtype=np.float64))
+        return VoxelGrid(
+            voxel_size,
+            [],
+            np.array([], dtype=np.float64),
+            np.array([], dtype=bool),
+        )
 
     @classmethod
     def from_pandas(cls, voxel_size: float, data: pd.DataFrame) -> VoxelGrid:
@@ -98,12 +123,15 @@ class VoxelGrid:
 
         Args:
             voxel_size: Edge length of a voxel.
-            data: A DataFrame with a MultiIndex of (x, y, z) voxel coordinates and a
-            "weight" column.
+            data: A DataFrame with a MultiIndex of (x, y, z) voxel coordinates, a
+                ``weight`` column, and an optional ``top_down`` boolean column
+                (defaults to False if absent).
 
         Returns:
             A voxel grid.
         """
+        if isinstance(data, pd.DataFrame) and "top_down" not in data.columns:
+            data = data.assign(top_down=False)
         validate_dataframe(data)
         grid = object.__new__(cls)
         grid._voxel_size = voxel_size
@@ -115,6 +143,7 @@ class VoxelGrid:
         voxel_size: float,
         voxels: list[Voxel],
         weights: npt.NDArray[np.floating],
+        top_down: npt.NDArray[np.bool_] | None = None,
     ) -> None:
         """Initialize the voxel grid.
 
@@ -122,10 +151,20 @@ class VoxelGrid:
             voxel_size: Edge length of a voxel.
             voxels: The occupied voxels.
             weights: The weights of the occupied voxels.
+            top_down: Optional boolean array indicating top-down expectation voxels.
+                Defaults to all False.
         """
         self._voxel_size = voxel_size
         index = pd.MultiIndex.from_tuples(voxels, names=VOXEL_LEVELS)
-        self._data = pd.DataFrame({"weight": weights}, index=index)
+        top_down_arr = (
+            np.zeros(len(weights), dtype=bool)
+            if top_down is None
+            else np.asarray(top_down, dtype=bool)
+        )
+        self._data = pd.DataFrame(
+            {"weight": weights, "top_down": top_down_arr},
+            index=index,
+        )
         validate_dataframe(self._data)
 
     @property
@@ -162,6 +201,94 @@ class VoxelGrid:
         """Return the weights of the occupied voxels."""
         return self._data["weight"].to_numpy()
 
+    def top_down(self) -> npt.NDArray[np.bool_]:
+        """Return the top-down flags of the occupied voxels."""
+        return self._data["top_down"].to_numpy(dtype=bool)
+
+    def top_down_voxels(self) -> pd.DataFrame:
+        """Return rows of occupied voxels that are active top-down expectations.
+
+        Only positively weighted voxels tagged ``top_down`` are included; inhibited
+        or zero-weight voxels are excluded.
+
+        Returns:
+            A DataFrame slice containing rows with ``top_down & (weight > 0)``.
+        """
+        return self._data[
+            self._data["top_down"].to_numpy(dtype=bool) & (self._data["weight"] > 0)
+        ]
+
+    def voxel_centers(
+        self, index: Iterable[Voxel] | pd.Index
+    ) -> npt.NDArray[np.float64]:
+        """Return the 3D world/body-frame center of each voxel in ``index``.
+
+        Args:
+            index: Iterable of ``(x, y, z)`` voxel tuples or a MultiIndex.
+
+        Returns:
+            A (V, 3) float64 array of voxel center coordinates
+            ``(idx + 0.5) * voxel_size``.
+        """
+        if isinstance(index, pd.MultiIndex):
+            coords = index.to_frame(index=False).to_numpy(dtype=np.float64)
+        else:
+            tuples = list(index)
+            if not tuples:
+                return np.empty((0, 3), dtype=np.float64)
+            coords = np.asarray(tuples, dtype=np.float64)
+        return (coords + 0.5) * self._voxel_size
+
+    def clear_top_down(self, index: Iterable[Voxel] | pd.Index) -> None:
+        """Clear the ``top_down`` flag on the given voxels in place.
+
+        Keeps the voxels and their weights intact so goal filtering is unaffected.
+
+        Args:
+            index: Iterable of ``(x, y, z)`` voxel tuples or a MultiIndex.
+        """
+        if isinstance(index, pd.MultiIndex):
+            if len(index) == 0:
+                return
+            self._data.loc[index, "top_down"] = False
+        else:
+            tuples = list(index)
+            if not tuples:
+                return
+            mi = pd.MultiIndex.from_tuples(tuples, names=VOXEL_LEVELS)
+            self._data.loc[mi, "top_down"] = False
+
+    def top_down_at_points(
+        self,
+        points: npt.NDArray[np.floating],
+    ) -> npt.NDArray[np.bool_]:
+        """Return whether each point falls in an active (weight > 0) top-down voxel.
+
+        Uses exact voxel membership via ``voxelize_points``.
+
+        Args:
+            points: An (N, 3) array of points.
+
+        Returns:
+            An (N,) boolean array.
+        """
+        points = np.asarray(points, dtype=np.float64)
+        if len(points) == 0:
+            return np.empty(0, dtype=bool)
+        voxel_index = voxelize_points(self._voxel_size, points)
+        is_td = (
+            self._data["top_down"]
+            .reindex(voxel_index, fill_value=False)
+            .to_numpy(dtype=bool)
+        )
+        is_pos = (
+            self._data["weight"]
+            .reindex(voxel_index, fill_value=0.0)
+            .to_numpy()
+            > 0
+        )
+        return is_td & is_pos
+
     def __len__(self) -> int:
         """Return the number of occupied voxels."""
         return len(self._data)
@@ -180,6 +307,8 @@ def validate_dataframe(df: pd.DataFrame) -> None:
           - ``df``'s index is not unique.
           - ``df`` does not have a "weight" column.
           - ``df``'s "weight" column is not 1D.
+          - ``df`` does not have a "top_down" column.
+          - ``df``'s "top_down" column is not 1D.
     """
     if not isinstance(df.index, pd.MultiIndex) or not all(
         level in df.index.names for level in VOXEL_LEVELS
@@ -198,6 +327,13 @@ def validate_dataframe(df: pd.DataFrame) -> None:
     if not len(weights.shape) == 1:
         raise ValueError(f"weights must be of shape (N,), got {weights.shape}.")
 
+    if "top_down" not in df.columns:
+        raise ValueError("DataFrame must have a 'top_down' column.")
+
+    top_down = df["top_down"].to_numpy()
+    if not len(top_down.shape) == 1:
+        raise ValueError(f"top_down must be of shape (N,), got {top_down.shape}.")
+
 
 def encode_voxel_grid(grid: VoxelGrid) -> dict:
     """Encode a voxel grid into a JSON-encodable dictionary.
@@ -207,7 +343,8 @@ def encode_voxel_grid(grid: VoxelGrid) -> dict:
 
     Returns:
         A dictionary with the grid's ``voxel_size``, its occupied ``voxels``
-        as a (V, 3) array, and their ``weight`` as a (V,) array.
+        as a (V, 3) array, their ``weight`` as a (V,) array, and their
+        ``top_down`` flags as a (V,) boolean array.
     """
     df = grid.to_pandas()
     return {
@@ -215,6 +352,7 @@ def encode_voxel_grid(grid: VoxelGrid) -> dict:
         # As a (V, 3) array: the MultiIndex itself is not JSON-encodable.
         "voxels": df.index.to_frame(index=False).to_numpy(),
         "weight": df["weight"].to_numpy(),
+        "top_down": df["top_down"].to_numpy(dtype=bool),
     }
 
 

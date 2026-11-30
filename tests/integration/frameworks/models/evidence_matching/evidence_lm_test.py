@@ -14,10 +14,14 @@ import tempfile
 from pathlib import Path
 
 import hydra
+import numpy as np
 import pandas as pd
 from omegaconf import DictConfig
 
+from tbp.monty.cmp import Goal
+from tbp.monty.frameworks.actions.actions import SetAgentPose
 from tbp.monty.frameworks.experiments.mode import ExperimentMode
+from tbp.monty.geometry import SurfaceNormal
 from tbp.monty.hydra import instantiate_experiment
 from tests import HYDRA_ROOT
 from tests.unit.resources.unit_test_utils import BaseGraphTest
@@ -59,6 +63,9 @@ class EvidenceLMTest(BaseGraphTest):
             self.five_lm_bounded = hydra_config("five_lm_bounded")
             self.noise_mixin_cfg = hydra_config("noise_mixin")
             self.noisy_sensor_cfg = hydra_config("noisy_sensor")
+            self.evidence_null_observation_cfg = hydra_config(
+                "evidence_null_observation"
+            )
 
     def tearDown(self) -> None:
         shutil.rmtree(self.output_dir)
@@ -586,3 +593,139 @@ class EvidenceLMTest(BaseGraphTest):
                 f"Eval episode {i} didnt reach no_match."
                 "Is noise being applied correctly?",
             )
+
+    def test_null_observation_from_top_down_attention(self) -> None:
+        """Test end-to-end null observation processing with MuJoCo distant agent.
+
+        Verifies:
+        1. Full train+eval run with DefaultAttentionSystem +
+           TopDownNullObservationPolicy + EvidenceGoalGenerator + JumpToGoal
+           delivers at least one NullMessage to the LM, counts it in
+           matching_steps, and never stores null locations in learned graphs.
+        2. When a top-down goal jumps off the object into empty space, the LM
+           processes the resulting NullMessage and JumpToGoal undoes the jump on
+           the very same step.
+        """
+        exp = instantiate_experiment(self.evidence_null_observation_cfg.experiment)
+        total_null_steps = 0
+        total_hits = 0
+        total_misses = 0
+
+        with exp:
+            orig_post_episode = exp.post_episode
+
+            def record_episode() -> None:
+                nonlocal total_null_steps, total_hits, total_misses
+                lm = exp.model.learning_modules[0]
+                tel = exp.model._attention_system.state_dict()["telemetry"]
+                for event in tel["null_observations"]:
+                    if event["hit"]:
+                        total_hits += 1
+                    else:
+                        total_misses += 1
+
+                null_flags = lm.buffer.stats["null_observation_steps"]
+                total_null_steps += sum(null_flags)
+                lm_processed = lm.buffer.stats["lm_processed_steps"]
+                null_percept_locs = [
+                    p[0].location
+                    for p in lm.buffer.input_percepts
+                    if any(m.is_null() for m in p)
+                ]
+                self.assertEqual(sum(null_flags), len(null_percept_locs))
+                if null_percept_locs:
+                    self.assertEqual(
+                        len(lm.buffer.get_all_locations_on_object()),
+                        len(lm.buffer.locations) - len(null_percept_locs),
+                    )
+                    self.assertGreaterEqual(
+                        sum(lm_processed),
+                        len(lm.buffer.locations),
+                    )
+                    if (
+                        exp.experiment_mode is ExperimentMode.TRAIN
+                        and lm.detected_object is not None
+                    ):
+                        on_obj_locs = lm.buffer.get_all_locations_on_object()
+                        for nloc in null_percept_locs:
+                            self.assertFalse(
+                                np.any(np.all(np.isclose(on_obj_locs, nloc), axis=1))
+                            )
+                orig_post_episode()
+
+            exp.post_episode = record_episode
+            exp.run()
+
+            self.assertGreater(
+                total_null_steps,
+                0,
+                "Expected at least one NullMessage to reach the LM.",
+            )
+            self.assertGreater(
+                total_hits + total_misses,
+                0,
+                "Expected top-down attention expectations to be evaluated.",
+            )
+
+            # Explicitly test an off-object JumpToGoal into the void:
+            # Step 0 on object -> inject an off-object top-down goal -> Step 1 lands
+            # in the void -> LM processes NullMessage AND JumpToGoal undoes on the
+            # same step.
+            exp.experiment_mode = ExperimentMode.EVAL
+            exp.model.set_experiment_mode(exp.experiment_mode)
+            exp.pre_epoch()
+            exp.pre_episode()
+
+            ctx = self.ctx
+            obs, prop = exp.env_interface.step([])
+            exp.model.step(ctx, obs, prop)
+            lm = exp.model.learning_modules[0]
+            self.assertTrue(exp.model.sensor_module_outputs[0].get_on_object())
+
+            # Inject a top-down goal pointing far off the object into empty space.
+            void_goal = Goal(
+                location=np.array([0.8, 1.5, 0.0]),
+                morphological_features={
+                    "pose_vectors": SurfaceNormal(np.array([0.0, 0.0, 1.0])),
+                    "pose_fully_defined": None,
+                    "on_object": 1,
+                },
+                non_morphological_features=None,
+                confidence=1.0,
+                pass_message=True,
+                sender_id=lm.learning_module_id,
+                sender_type="GSG",
+                process_features_in_lm=True,
+                goal_tolerances=None,
+            )
+            lm._goals = [void_goal]
+            exp.model._goals = exp.model._attention_system.step(
+                [void_goal], [lm.propose_region()]
+            )
+            exp.model._step_motor_system(ctx, obs, prop)
+            jump_actions = exp.model._actions
+            self.assertTrue(
+                any(isinstance(a, SetAgentPose) for a in jump_actions),
+                f"Expected JumpToGoal to emit SetAgentPose, got {jump_actions}",
+            )
+
+            # Execute jump into empty space.
+            obs_void, prop_void = exp.env_interface.step(jump_actions)
+            undo_actions = exp.model.step(ctx, obs_void, prop_void)
+
+            # Raw percept is off-object, attended percept is a NullMessage.
+            self.assertFalse(exp.model.sensor_module_outputs[0].get_on_object())
+            self.assertTrue(exp.model._attended_percepts[0].is_null())
+            # LM processed the null observation on this step.
+            self.assertTrue(lm.buffer.stats["null_observation_steps"][-1])
+            self.assertTrue(lm.buffer.stats["lm_processed_steps"][-1])
+            # JumpToGoal undid the jump on the very same step!
+            self.assertTrue(
+                any(isinstance(a, SetAgentPose) for a in undo_actions),
+                f"Expected JumpToGoal to undo on the same step, got {undo_actions}",
+            )
+            # And after executing the undo, we are back on the object.
+            obs_back, prop_back = exp.env_interface.step(undo_actions)
+            exp.model.step(ctx, obs_back, prop_back)
+            self.assertTrue(exp.model.sensor_module_outputs[0].get_on_object())
+            self.assertFalse(exp.model._attended_percepts[0].is_null())

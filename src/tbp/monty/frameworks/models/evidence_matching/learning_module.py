@@ -42,7 +42,7 @@ from tbp.monty.frameworks.utils.graph_matching_utils import (
     get_scaled_evidences,
 )
 from tbp.monty.geometry import OrientationMatrix, Rotation
-from tbp.monty.runtime import is_location_only_step
+from tbp.monty.runtime import is_location_only_step, is_null_observation_step
 
 __all__ = ["EvidenceGraphLM", "InvalidEvidenceThresholdConfig"]
 
@@ -315,6 +315,12 @@ class EvidenceGraphLM(GraphLM):
             tolerances=self.tolerances,
         )
         self.hypotheses_updater = hypotheses_updater_class(**hypotheses_updater_args)
+        if isinstance(self.hypotheses_updater, DefaultHypothesesUpdater):
+            logger.info(
+                "%s initialized with DefaultHypothesesUpdater; null-observation "
+                "matching requires BurstSamplingHypothesesUpdater.",
+                self.learning_module_id,
+            )
         self.hypotheses_updater_telemetry: HypothesesUpdaterTelemetry = {}
 
         # TODO: make this part of `__init__()` after `reset_stm()` is removed.
@@ -323,6 +329,7 @@ class EvidenceGraphLM(GraphLM):
     def _init_EvidenceGraphLM(self) -> None:  # noqa: N802
         self.symmetry_evidence = 0
         self._hypotheses = {}
+        self._last_step_was_null = False
 
         self.hypotheses_updater.reset()  # FIXME: move reset() logic to __init__()
 
@@ -356,10 +363,14 @@ class EvidenceGraphLM(GraphLM):
         percepts: Sequence[Message],
     ) -> None:
         """Update the possible matches given an observation."""
+        if is_null_observation_step(percepts):
+            self._null_observation_step(ctx, percepts)
+            return
         if is_location_only_step(percepts):
             self._displace_hypotheses(percepts)
             return
 
+        self._last_step_was_null = False
         first_movement_detected = self._agent_moved_since_reset()
         buffer_data = self._add_displacements(percepts)
         self.buffer.append(buffer_data)
@@ -384,6 +395,45 @@ class EvidenceGraphLM(GraphLM):
 
         stats = self.collect_stats_to_save()
         self.buffer.update_stats(stats, append=self.has_detailed_logger)
+        self.buffer.update_stats(
+            {"null_observation_steps": False}, update_time=False, append=True
+        )
+
+    def _null_observation_step(
+        self,
+        ctx: RuntimeContext,
+        percepts: Sequence[Message],
+    ) -> None:
+        """Process a null observation (missed top-down attention expectation).
+
+        Displaces existing hypotheses to the attended null location and removes
+        those predicting a surface within ``max_match_distance``, leaving all
+        other hypotheses clamped. Appends the null location to the buffer with
+        ``on_object=False`` and no features so path integration stays consistent
+        without ever learning null locations into graphs.
+        """
+        self._last_step_was_null = True
+        first_movement_detected = self._agent_moved_since_reset()
+        buffer_data = self._add_displacements(percepts)
+        self.buffer.append(buffer_data)
+        self.buffer.append_input_percepts(percepts)
+
+        null_percepts = [p for p in percepts if p.is_from_sm() and p.is_null()]
+        if first_movement_detected and null_percepts:
+            displacement = self.buffer.current_displacement()
+            self._update_possible_matches_for_null(displacement, null_percepts)
+
+        if len(self.get_possible_matches()) == 0:
+            self.set_individual_ts(terminal_state="no_match")
+
+        if self.gsg is not None:
+            self.gsg.step(ctx, list(percepts))
+
+        stats = self.collect_stats_to_save()
+        self.buffer.update_stats(stats, append=self.has_detailed_logger)
+        self.buffer.update_stats(
+            {"null_observation_steps": True}, update_time=False, append=True
+        )
 
     def exploratory_step(
         self,
@@ -391,7 +441,7 @@ class EvidenceGraphLM(GraphLM):
         percepts: Sequence[Message],
     ) -> None:
         """Step without trying to recognize object (updating possible matches)."""
-        if is_location_only_step(percepts):
+        if is_null_observation_step(percepts) or is_location_only_step(percepts):
             self._displace_hypotheses(percepts)
             return
 
@@ -474,11 +524,13 @@ class EvidenceGraphLM(GraphLM):
         if (
             self.buffer.get_num_observations_on_object() < 1
             or not self.buffer.get_last_obs_processed()
+            or self._last_step_was_null
         ):
             # We don't want the LM to vote if it hasn't gotten input yet (can happen
-            # with multiple LMs if some start off the object) or if it didn't perform
+            # with multiple LMs if some start off the object), if it didn't perform
             # an evidence update on this step (it didn't receive new input so it
-            # doesn't have anything new to communicate).
+            # doesn't have anything new to communicate), or if the last step was a
+            # null observation (no new sensed pose to anchor a vote).
             vote = None
         else:
             # Get pose of first sensor stored in buffer.
@@ -697,7 +749,11 @@ class EvidenceGraphLM(GraphLM):
         """
         mlh = self.current_mlh
         graph_id = mlh["graph_id"]
-        if mlh["mlh_id"] is not None and graph_id in self._hypotheses:
+        if (
+            mlh["mlh_id"] is not None
+            and graph_id in self._hypotheses
+            and mlh["mlh_id"] < self._hypotheses[graph_id].count
+        ):
             mlh["location"] = self._hypotheses[graph_id].locations[mlh["mlh_id"]]
         return mlh
 
@@ -880,6 +936,61 @@ class EvidenceGraphLM(GraphLM):
             self.possible_matches = self._threshold_possible_matches()
             self.previous_mlh = self.current_mlh
             self.current_mlh = self._calculate_most_likely_hypothesis()
+
+    def _update_possible_matches_for_null(
+        self,
+        displacement: npt.NDArray[np.float64] | None,
+        null_percepts: Sequence[Message],
+    ) -> None:
+        """Update hypotheses across all known graphs for a null observation.
+
+        Does not enter ``self.hypotheses_updater`` as a context manager so that
+        burst-sampling step counts are not consumed on null steps.
+        """
+        thread_list = []
+        for graph_id in self.get_all_known_object_ids():
+            if self.use_multithreading:
+                t = threading.Thread(
+                    target=self._update_evidence_for_null,
+                    args=(displacement, null_percepts, graph_id),
+                )
+                thread_list.append(t)
+            else:
+                self._update_evidence_for_null(displacement, null_percepts, graph_id)
+        if self.use_multithreading:
+            for thread in thread_list:
+                thread.start()
+            for thread in thread_list:
+                thread.join()
+
+        self.possible_matches = self._threshold_possible_matches()
+        self.previous_mlh = self.current_mlh
+        self.current_mlh = self._calculate_most_likely_hypothesis()
+
+    def _update_evidence_for_null(
+        self,
+        displacement: npt.NDArray[np.float64] | None,
+        null_percepts: Sequence[Message],
+        graph_id: str,
+    ) -> None:
+        """Displace and prune hypotheses for one graph on a null observation."""
+        if graph_id not in self._hypotheses:
+            self._hypotheses[graph_id] = Hypotheses.empty()
+
+        self._hypotheses[graph_id] = self.hypotheses_updater.displace_hypotheses(
+            self._hypotheses[graph_id], displacement, graph_id
+        )
+
+        for null_msg in null_percepts:
+            updated, telemetry = self.hypotheses_updater.process_null_observation(
+                hypotheses=self._hypotheses[graph_id],
+                graph_id=graph_id,
+                input_channel=null_msg.sender_id,
+            )
+            if telemetry is not None:
+                self.hypotheses_updater_telemetry[graph_id] = telemetry
+            if updated is not None:
+                self._hypotheses[graph_id] = updated
 
     def _displace_hypotheses(self, percepts: Sequence[Message]) -> None:
         """Displace all hypotheses by the movement since the last location.
@@ -1324,9 +1435,10 @@ class EvidenceGraphLM(GraphLM):
                         mlh = self._get_mlh_dict_from_id(next_graph_id, mlh_id)
                         highest_evidence_so_far = evidence
 
-        if not mlh:  # No objects in memory
-            mlh = self.current_mlh
+        if not mlh:  # No objects in memory or all hypothesis spaces empty
+            mlh = dict(self.current_mlh)
             mlh["graph_id"] = "new_object0"
+            mlh["mlh_id"] = None
         logger.info(
             f"current most likely hypothesis: {mlh['graph_id']} "
             f"with evidence {np.round(mlh['evidence'], 2)}"

@@ -8,7 +8,7 @@
 # https://opensource.org/licenses/MIT.
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
 
 from tbp.monty.attention.voxel_grid import VoxelGrid
 from tbp.monty.memento import Memento
@@ -27,6 +27,10 @@ class AttentionSystemTelemetry(Protocol):
 
     def grid(self, grid: VoxelGrid) -> None: ...
 
+    def null_observation(self, event: dict[str, Any]) -> None: ...
+
+    def percept_filtering(self, filtered_sender_ids: list[str]) -> None: ...
+
     def state_dict(self) -> Memento: ...
 
 
@@ -40,18 +44,33 @@ class NoopAttentionSystemTelemetry(AttentionSystemTelemetry):
     def grid(self, grid: VoxelGrid) -> None:
         pass
 
+    def null_observation(self, event: dict[str, Any]) -> None:
+        pass
+
+    def percept_filtering(self, filtered_sender_ids: list[str]) -> None:
+        pass
+
     def state_dict(self) -> Memento:
-        return dict(grids=[], proposed_grids=[])
+        return dict(
+            grids=[],
+            proposed_grids=[],
+            null_observations=[],
+            percept_filtering=[],
+        )
 
 
 class DefaultAttentionSystemTelemetry(AttentionSystemTelemetry):
     def __init__(self) -> None:
         self._grids: list[VoxelGrid] = []
         self._proposed_grids: list[VoxelGrid] = []
+        self._null_observations: list[dict[str, Any]] = []
+        self._percept_filtering: list[list[str]] = []
 
     def reset(self) -> None:
         self._grids = []
         self._proposed_grids = []
+        self._null_observations = []
+        self._percept_filtering = []
 
     def grid(self, grid: VoxelGrid) -> None:
         self._grids.append(grid)
@@ -59,8 +78,16 @@ class DefaultAttentionSystemTelemetry(AttentionSystemTelemetry):
     def proposed_grid(self, grid: VoxelGrid) -> None:
         self._proposed_grids.append(grid)
 
+    def null_observation(self, event: dict[str, Any]) -> None:
+        self._null_observations.append(event)
+
+    def percept_filtering(self, filtered_sender_ids: list[str]) -> None:
+        self._percept_filtering.append(list(filtered_sender_ids))
+
     def state_dict(self) -> Memento:
         return dict(
             grids=list(self._grids),
             proposed_grids=list(self._proposed_grids),
+            null_observations=list(self._null_observations),
+            percept_filtering=list(self._percept_filtering),
         )

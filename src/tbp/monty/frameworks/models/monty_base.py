@@ -33,6 +33,7 @@ from tbp.monty.frameworks.models.abstract_monty_classes import (
 from tbp.monty.frameworks.models.motor_system import MotorSystem
 from tbp.monty.frameworks.models.motor_system_state import ProprioceptiveState
 from tbp.monty.memento import Memento
+from tbp.monty.runtime import is_null_observation_step
 
 __all__ = ["MontyBase"]
 
@@ -128,6 +129,7 @@ class MontyBase(Monty):
 
         self._actions: list[Action] = []
         self._goals: list[Goal] = []
+        self._attended_percepts: list[Message] | None = None
         self._attention_system = (
             NoopAttentionSystem() if attention_system is None else attention_system
         )
@@ -184,6 +186,12 @@ class MontyBase(Monty):
             lm_out = learning_module.get_output()
             learning_module_outputs.append(lm_out)
         self.sensor_module_outputs = sensor_module_outputs
+        if self.is_motor_only_step:
+            self._attended_percepts = list(sensor_module_outputs)
+        else:
+            self._attended_percepts = self._attention_system.attend(
+                sensor_module_outputs
+            )
         # TODO: Maybe combine the two?
         self.learning_module_outputs = learning_module_outputs
 
@@ -224,8 +232,13 @@ class MontyBase(Monty):
         Returns:
             Sensory inputs to the LM.
         """
+        sm_percepts = (
+            self._attended_percepts
+            if self._attended_percepts is not None
+            else self.sensor_module_outputs
+        )
         sensory_inputs_from_sms = [
-            self.sensor_module_outputs[j] for j in self.sm_to_lm_matrix[lm_id]
+            sm_percepts[j] for j in self.sm_to_lm_matrix[lm_id]
         ]
         if self.lm_to_lm_matrix is not None:
             sensory_inputs_from_lms = [
@@ -266,6 +279,10 @@ class MontyBase(Monty):
         ]
         if len(combined_inputs) == 0:
             # If we have no sensory input, we also don't use LM input
+            return combined_inputs
+
+        if is_null_observation_step(combined_inputs):
+            # When SM inputs are null observations, do not mix with LM-to-LM inputs
             return combined_inputs
 
         for lm_input in inputs_from_lms:
@@ -347,6 +364,7 @@ class MontyBase(Monty):
 
         self.motor_system.reset()
         self._goals = []
+        self._attended_percepts = None
         self._attention_system.reset()
 
     def snapshot(self) -> Memento:

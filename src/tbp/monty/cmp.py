@@ -126,6 +126,10 @@ class Message:
     def is_from_sm(self) -> bool:
         return self.sender_type == "SM"
 
+    def is_null(self) -> bool:
+        """Return whether this message represents a null observation."""
+        return False
+
     def transform_morphological_features(self, translation=None, rotation=None):
         """Apply translation and/or rotation to morphological features.
 
@@ -380,6 +384,105 @@ class Goal(Message):
         assert isinstance(self.info, dict), "info must be a dictionary"
 
 
+class NullMessage(Message):
+    """Observation of *no surface* at an expected (attended) location.
+
+    Emitted by the attention system when a top-down expectation was not met.
+    Carries the attended location but no morphological or non-morphological
+    features.
+    """
+
+    def __init__(
+        self,
+        location: npt.NDArray[np.float64],
+        sender_id: str,
+        confidence: float = 1.0,
+        info: dict[str, Any] | None = None,
+    ) -> None:
+        """Initialize a null observation message.
+
+        Args:
+            location: 3D location of the unattended/empty attended voxel center.
+            sender_id: Identifier of the sensor module channel this message stands
+                in for.
+            confidence: Message confidence in [0, 1]. Defaults to 1.0.
+            info: Optional metadata dictionary (e.g. voxel coordinates, weight,
+                source).
+        """
+        self.info = info or {}
+        location_arr = (
+            np.asarray(location, dtype=np.float64) if location is not None else None
+        )
+        super().__init__(
+            location=location_arr,
+            morphological_features={},
+            non_morphological_features={},
+            confidence=confidence,
+            pass_message=True,
+            sender_id=sender_id,
+            sender_type="SM",
+            process_features_in_lm=True,
+        )
+        self._semantic_id = 0
+
+    def is_null(self) -> bool:
+        """Return True because this message represents a null observation."""
+        return True
+
+    def get_on_object(self) -> bool:
+        """Null observations are never on an object.
+
+        Returns:
+            Always False.
+        """
+        return False
+
+    def _check_all_attributes(self) -> None:
+        """Validate attributes required for a NullMessage."""
+        assert self.location is not None, "NullMessage location must not be None"
+        assert self.location.shape == (3,), (
+            f"Location must be a 3D vector but shape is {self.location.shape}"
+        )
+        assert self.confidence >= 0 and self.confidence <= 1, (
+            f"Confidence must be in [0,1] but is {self.confidence}"
+        )
+        assert isinstance(self.pass_message, bool), (
+            f"pass_message must be a boolean but is {type(self.pass_message)}"
+        )
+        assert isinstance(self.process_features_in_lm, bool), (
+            "process_features_in_lm must be a boolean but is "
+            f"{type(self.process_features_in_lm)}"
+        )
+        assert isinstance(self.sender_id, str), (
+            f"sender_id must be string but is {type(self.sender_id)}"
+        )
+        assert self.sender_type in self.allowable_sender_types, (
+            f"sender_type must be SM or LM but is {self.sender_type}"
+        )
+        assert isinstance(self.info, dict), "info must be a dictionary"
+
+
+def encode_null_message(msg: NullMessage) -> dict[str, Any]:
+    """Encode a NullMessage into a dictionary.
+
+    Args:
+        msg: The NullMessage to encode.
+
+    Returns:
+        A dictionary containing the NullMessage's attributes.
+    """
+    return {
+        "type": "NullMessage",
+        "location": msg.location,
+        "confidence": msg.confidence,
+        "pass_message": msg.pass_message,
+        "process_features_in_lm": msg.process_features_in_lm,
+        "sender_id": msg.sender_id,
+        "sender_type": msg.sender_type,
+        "info": msg.info,
+    }
+
+
 def encode_goal(goal: Goal) -> dict[str, Any]:
     """Encode a goal into a dictionary.
 
@@ -425,10 +528,14 @@ class AttentionRegion:
     Attributes:
         locations: (N, 3) body-frame locations.
         weights: (N,) attention weight associated with each location.
+        top_down: (N,) boolean flags indicating whether each location was proposed
+            top-down (e.g. from an LM goal) rather than bottom-up. Defaults to all
+            False.
     """
 
     locations: npt.NDArray[np.floating]
     weights: npt.NDArray[np.floating]
+    top_down: npt.NDArray[np.bool_] = None  # type: ignore[assignment]
 
     MIN_WEIGHT: ClassVar[float] = -1.0
     MAX_WEIGHT: ClassVar[float] = 1.0
@@ -437,8 +544,8 @@ class AttentionRegion:
         """Coerce the arrays and check they describe the same N locations.
 
         Raises:
-            ValueError: If ``locations`` is not (N, 3) or ``weights`` is not
-                (N,) for the same N.
+            ValueError: If ``locations`` is not (N, 3), ``weights`` is not
+                (N,), or ``top_down`` is not (N,) for the same N.
         """
         locations = np.asarray(self.locations)
         if locations.ndim != 2 or locations.shape[1] != 3:
@@ -455,9 +562,26 @@ class AttentionRegion:
                 "locations and weights must describe the same number of points, "
                 f"got {len(locations)} locations and {len(weights)} weights."
             )
+
+        if self.top_down is None:
+            top_down = np.zeros(len(locations), dtype=bool)
+        else:
+            top_down = np.asarray(self.top_down, dtype=bool)
+            if top_down.ndim != 1:
+                raise ValueError(
+                    f"top_down must be of shape (N,), got {top_down.shape}."
+                )
+            if len(locations) != len(top_down):
+                raise ValueError(
+                    "locations and top_down must describe the same number of points, "
+                    f"got {len(locations)} locations and {len(top_down)} top_down "
+                    "flags."
+                )
+
         # frozen: assign through the base class.
         object.__setattr__(self, "locations", locations)
         object.__setattr__(self, "weights", weights)
+        object.__setattr__(self, "top_down", top_down)
 
     @classmethod
     def empty(cls) -> AttentionRegion:
@@ -466,25 +590,31 @@ class AttentionRegion:
         Returns:
             The empty region.
         """
-        return cls(np.empty((0, 3)), np.empty(0))
+        return cls(np.empty((0, 3)), np.empty(0), np.empty(0, dtype=bool))
 
     @classmethod
     def uniform(
         cls,
         locations: npt.ArrayLike,
         weight: float,
+        top_down: bool = False,
     ) -> AttentionRegion:
         """Return a region giving every location the same weight.
 
         Args:
             locations: (N, 3) body-frame locations.
             weight: The attention weight shared by all locations.
+            top_down: Whether the region represents top-down attention expectations.
 
         Returns:
             The region.
         """
         locations = np.asarray(locations, dtype=np.float64)
-        return cls(locations, np.full(len(locations), weight))
+        return cls(
+            locations,
+            np.full(len(locations), weight),
+            np.full(len(locations), top_down, dtype=bool),
+        )
 
     @classmethod
     def concat(cls, regions: Iterable[AttentionRegion]) -> AttentionRegion:
@@ -495,7 +625,7 @@ class AttentionRegion:
 
         Returns:
             One region holding every location of every input region, in order, with
-            their associated weights.
+            their associated weights and top_down flags.
         """
         regions = list(regions)
         if not regions:
@@ -503,6 +633,7 @@ class AttentionRegion:
         return cls(
             np.concatenate([region.locations for region in regions]),
             np.concatenate([region.weights for region in regions]),
+            np.concatenate([region.top_down for region in regions]),
         )
 
     def __len__(self) -> int:

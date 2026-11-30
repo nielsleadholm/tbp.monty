@@ -18,7 +18,15 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
-from tbp.monty.cmp import AttentionRegion, Goal, Message, encode_goal, location_mean
+from tbp.monty.cmp import (
+    AttentionRegion,
+    Goal,
+    Message,
+    NullMessage,
+    encode_goal,
+    encode_null_message,
+    location_mean,
+)
 from tbp.monty.frameworks.models.buffer import BufferEncoder
 from tbp.monty.geometry import GazeDirection, Rotation
 from tests.strategies.arrays import (
@@ -304,3 +312,104 @@ class AttentionRegionTest(unittest.TestCase):
             self.assertEqual(
                 len(attention_region), sum(len(ar) for ar in attention_regions)
             )
+
+    def test_top_down_defaults_to_all_false(self) -> None:
+        locations = np.array([[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]])
+        region = AttentionRegion(locations=locations, weights=np.array([0.5, 1.0]))
+        np.testing.assert_array_equal(region.top_down, np.array([False, False]))
+        self.assertEqual(region.top_down.dtype, np.bool_)
+
+    def test_uniform_propagates_top_down_flag(self) -> None:
+        locations = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+        region_td = AttentionRegion.uniform(locations, weight=1.0, top_down=True)
+        region_bu = AttentionRegion.uniform(locations, weight=1.0, top_down=False)
+        np.testing.assert_array_equal(region_td.top_down, np.array([True, True]))
+        np.testing.assert_array_equal(region_bu.top_down, np.array([False, False]))
+
+    def test_concat_propagates_top_down_flags(self) -> None:
+        r1 = AttentionRegion.uniform([[0.0, 0.0, 0.0]], weight=1.0, top_down=True)
+        r2 = AttentionRegion.uniform(
+            [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]], weight=0.5, top_down=False
+        )
+        combined = AttentionRegion.concat([r1, r2])
+        np.testing.assert_array_equal(
+            combined.top_down, np.array([True, False, False])
+        )
+
+    def test_empty_has_empty_bool_top_down(self) -> None:
+        empty = AttentionRegion.empty()
+        self.assertEqual(len(empty.top_down), 0)
+        self.assertEqual(empty.top_down.dtype, np.bool_)
+
+    def test_invalid_top_down_raises_value_error(self) -> None:
+        locations = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+        weights = np.array([1.0, 1.0])
+        with self.assertRaises(ValueError):
+            AttentionRegion(
+                locations=locations,
+                weights=weights,
+                top_down=np.array([[True, False]]),
+            )
+        with self.assertRaises(ValueError):
+            AttentionRegion(
+                locations=locations,
+                weights=weights,
+                top_down=np.array([True]),
+            )
+
+
+class NullMessageTest(unittest.TestCase):
+    def test_null_message_flags_and_methods(self) -> None:
+        loc = np.array([0.1, 0.2, 0.3])
+        msg = NullMessage(
+            location=loc,
+            sender_id="patch",
+            info={"voxel": (1, 2, 3), "weight": 1.0, "source": "attention"},
+        )
+        np.testing.assert_array_equal(msg.location, loc)
+        self.assertTrue(msg.is_null())
+        self.assertTrue(msg.is_from_sm())
+        self.assertTrue(msg.pass_message)
+        self.assertTrue(msg.process_features_in_lm)
+        self.assertFalse(msg.get_on_object())
+        self.assertEqual(msg.sender_id, "patch")
+        self.assertEqual(msg.sender_type, "SM")
+        self.assertEqual(msg.morphological_features, {})
+        self.assertEqual(msg.non_morphological_features, {})
+        self.assertEqual(msg._semantic_id, 0)
+        self.assertEqual(msg.info["source"], "attention")
+
+        regular_msg = _message("SM", loc)
+        self.assertFalse(regular_msg.is_null())
+
+    def test_null_message_validation_errors(self) -> None:
+        with self.assertRaises(AssertionError):
+            NullMessage(location=None, sender_id="patch")  # type: ignore[arg-type]
+        with self.assertRaises(AssertionError):
+            NullMessage(location=np.array([0.0, 1.0]), sender_id="patch")
+        with self.assertRaises(AssertionError):
+            NullMessage(
+                location=np.zeros(3), sender_id="patch", confidence=1.5
+            )
+        with self.assertRaises(AssertionError):
+            NullMessage(
+                location=np.zeros(3), sender_id=123  # type: ignore[arg-type]
+            )
+
+    def test_encode_null_message_and_buffer_encoder(self) -> None:
+        msg = NullMessage(
+            location=np.array([0.1, 0.2, 0.3]),
+            sender_id="patch",
+            confidence=0.9,
+            info={"voxel": (1, 2, 3), "weight": 1.0},
+        )
+        encoded = encode_null_message(msg)
+        self.assertEqual(encoded["type"], "NullMessage")
+        self.assertEqual(encoded["sender_id"], "patch")
+        np.testing.assert_array_equal(encoded["location"], np.array([0.1, 0.2, 0.3]))
+
+        loaded = json.loads(json.dumps(msg, cls=BufferEncoder))
+        self.assertEqual(loaded["type"], "NullMessage")
+        self.assertEqual(loaded["sender_id"], "patch")
+        self.assertEqual(loaded["location"], [0.1, 0.2, 0.3])
+        self.assertEqual(loaded["info"]["voxel"], [1, 2, 3])

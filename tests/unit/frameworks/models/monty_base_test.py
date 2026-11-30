@@ -11,8 +11,12 @@ from __future__ import annotations
 import unittest
 from unittest.mock import MagicMock, sentinel
 
+import numpy as np
+
+from tbp.monty.cmp import Message, NullMessage
 from tbp.monty.frameworks.agents import AgentID
 from tbp.monty.frameworks.models.monty_base import MontyBase
+from tbp.monty.geometry import SurfacePoseVectors
 
 
 class MontyBasePrivateTest(unittest.TestCase):
@@ -78,3 +82,87 @@ class MontyBasePrivateTest(unittest.TestCase):
         ]
         self.attention_system.step.assert_called_once_with(goals, regions)
         self.assertIs(self.monty_base._goals, sentinel.attention_system_goals)
+
+    def test_aggregate_sensory_inputs_separates_raw_and_attended_percepts(
+        self,
+    ) -> None:
+        raw_sm1 = Message(
+            location=np.zeros(3),
+            morphological_features={"on_object": 0.0},
+            non_morphological_features={},
+            confidence=1.0,
+            pass_message=True,
+            sender_id="sm1",
+            sender_type="SM",
+            process_features_in_lm=False,
+        )
+        raw_sm2 = Message(
+            location=np.zeros(3),
+            morphological_features={"on_object": 0.0},
+            non_morphological_features={},
+            confidence=1.0,
+            pass_message=True,
+            sender_id="sm2",
+            sender_type="SM",
+            process_features_in_lm=False,
+        )
+        null_sm1 = NullMessage(location=np.array([0.1, 0.2, 0.3]), sender_id="sm1")
+        null_sm2 = NullMessage(location=np.array([0.1, 0.2, 0.3]), sender_id="sm2")
+
+        self.sm1.step.return_value = raw_sm1
+        self.sm2.step.return_value = raw_sm2
+        self.attention_system.attend.return_value = [null_sm1, null_sm2]
+        self.monty_base.motor_system.motor_only_step = False
+        self.monty_base.sm_to_lm_matrix = [[0], [1], []]
+
+        obs = {"agent_id_0": {"sm1": {}, "sm2": {}}}
+        prop = {"agent_id_0": MagicMock()}
+        self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
+
+        self.attention_system.attend.assert_called_once_with([raw_sm1, raw_sm2])
+        # Raw SM outputs are preserved for the motor system.
+        self.assertEqual(self.monty_base.sensor_module_outputs, [raw_sm1, raw_sm2])
+        # LM inputs come from _attended_percepts (the NullMessages).
+        self.assertEqual(self.monty_base._collect_inputs_to_lm(0), [null_sm1])
+        self.assertEqual(self.monty_base._collect_inputs_to_lm(1), [null_sm2])
+
+        # Motor system still receives the raw first SM output.
+        self.monty_base._step_motor_system(MagicMock(), obs, prop)
+        self.assertIs(
+            self.monty_base.motor_system.call_args.args[3],
+            raw_sm1,
+        )
+
+    def test_aggregate_sensory_inputs_skips_attend_on_motor_only_step(self) -> None:
+        self.sm1.step.return_value = sentinel.raw_sm1
+        self.sm2.step.return_value = sentinel.raw_sm2
+        self.monty_base.motor_system.motor_only_step = True
+
+        obs = {"agent_id_0": {"sm1": {}, "sm2": {}}}
+        prop = {"agent_id_0": MagicMock()}
+        self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
+
+        self.attention_system.attend.assert_not_called()
+        self.assertEqual(
+            self.monty_base._attended_percepts, [sentinel.raw_sm1, sentinel.raw_sm2]
+        )
+
+    def test_combine_inputs_drops_lm_to_lm_inputs_on_null_observation_step(
+        self,
+    ) -> None:
+        null_sm = NullMessage(location=np.zeros(3), sender_id="sm1")
+        lm_msg = Message(
+            location=None,
+            morphological_features={
+                "pose_vectors": SurfacePoseVectors(np.eye(3)),
+                "pose_fully_defined": True,
+            },
+            non_morphological_features={},
+            confidence=1.0,
+            pass_message=True,
+            sender_id="LM_0",
+            sender_type="LM",
+            process_features_in_lm=True,
+        )
+        combined = self.monty_base._combine_inputs([null_sm], [lm_msg])
+        self.assertEqual(combined, [null_sm])

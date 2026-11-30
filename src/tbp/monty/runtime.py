@@ -25,3 +25,15 @@ def is_location_only_step(percepts: Sequence[Message]) -> bool:
         True if none of the sensor-module percepts carry features.
     """
     return all(not p.process_features_in_lm for p in percepts if p.is_from_sm())
+
+
+def is_null_observation_step(percepts: Sequence[Message]) -> bool:
+    """Whether any sensor-module percept is a NullMessage.
+
+    Args:
+        percepts: Sequence of Message objects.
+
+    Returns:
+        True if any sensor-module percept is a NullMessage.
+    """
+    return any(p.is_null() for p in percepts if p.is_from_sm())

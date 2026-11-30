@@ -98,6 +98,30 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
         """
         ...
 
+    def process_null_observation(
+        self,
+        hypotheses: Hypotheses,
+        graph_id: str,
+        input_channel: str,
+    ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
+        """Apply the null-observation rule to already-displaced hypotheses.
+
+        Hypotheses with a stored node of ``input_channel`` within
+        ``max_match_distance`` of their location predicted a surface that was not
+        observed and are removed. All other hypotheses are returned unchanged
+        (evidence clamped). Returns ``(None, {})`` if ``input_channel`` is not
+        stored in the graph.
+
+        Args:
+            hypotheses: Already-displaced hypothesis space for the graph.
+            graph_id: ID of the graph being updated.
+            input_channel: Sensor channel for the null observation.
+
+        Returns:
+            Updated hypothesis space (or None if channel unavailable) and telemetry.
+        """
+        ...
+
 
 class DefaultHypothesesUpdater(HypothesesUpdater):
     def __init__(
@@ -198,6 +222,7 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
             feature_evidence_scorer=self._feature_evidence_scorer,
         )
         self._initialized_channels: dict[str, set[str]] = {}
+        self._null_warning_logged = False
 
     def __enter__(self) -> Self:
         """Enter context manager, runs before updating the hypotheses.
@@ -212,6 +237,30 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
 
     def reset(self) -> None:
         self._initialized_channels = {}
+        self._null_warning_logged = False
+
+    def process_null_observation(
+        self,
+        hypotheses: Hypotheses,
+        graph_id: str,  # noqa: ARG002
+        input_channel: str,  # noqa: ARG002
+    ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
+        """Warn once per episode and return displaced hypotheses unchanged.
+
+        Null-observation hypothesis removal is only supported by
+        :class:`BurstSamplingHypothesesUpdater`.
+
+        Returns:
+            The input ``hypotheses`` unchanged and empty telemetry.
+        """
+        if not self._null_warning_logged:
+            logger.warning(
+                "DefaultHypothesesUpdater does not support null-observation matching; "
+                "leaving displaced hypotheses unchanged. Use "
+                "BurstSamplingHypothesesUpdater to enable null-observation pruning."
+            )
+            self._null_warning_logged = True
+        return hypotheses, {"mlh_prediction_error": None}
 
     def displace_hypotheses(
         self,

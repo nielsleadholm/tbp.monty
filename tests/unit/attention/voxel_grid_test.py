@@ -24,6 +24,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
+from tbp.monty.attention.merge import Union
 from tbp.monty.attention.voxel_grid import (
     VOXEL_LEVELS,
     Voxel,
@@ -421,3 +422,96 @@ class EncodeVoxelGridTest(unittest.TestCase):
         self.assertTrue(loaded["voxel_size"] == encoded["voxel_size"])
         nptest.assert_array_equal(loaded["voxels"], encoded["voxels"])
         nptest.assert_array_equal(loaded["weight"], encoded["weight"])
+        nptest.assert_array_equal(loaded["top_down"], encoded["top_down"])
+
+
+class VoxelGridTopDownTest(unittest.TestCase):
+    def test_top_down_voxels_returns_only_positive_top_down(self) -> None:
+        grid = VoxelGrid(
+            voxel_size=0.01,
+            voxels=[(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)],
+            weights=np.array([1.0, -0.5, 0.0, 0.8]),
+            top_down=np.array([True, True, True, False]),
+        )
+        td = grid.top_down_voxels()
+        self.assertEqual(list(td.index), [(0, 0, 0)])
+
+    def test_voxel_centers_computes_midpoint(self) -> None:
+        grid = VoxelGrid(
+            voxel_size=0.02,
+            voxels=[(0, 0, 0), (1, -2, 3)],
+            weights=np.array([1.0, 1.0]),
+            top_down=np.array([True, False]),
+        )
+        centers = grid.voxel_centers([(0, 0, 0), (1, -2, 3)])
+        nptest.assert_allclose(
+            centers,
+            np.array([[0.01, 0.01, 0.01], [0.03, -0.03, 0.07]]),
+        )
+        self.assertEqual(grid.voxel_centers([]).shape, (0, 3))
+
+    def test_clear_top_down_clears_tag_while_preserving_weights(self) -> None:
+        grid = VoxelGrid(
+            voxel_size=0.01,
+            voxels=[(0, 0, 0), (1, 0, 0)],
+            weights=np.array([1.0, 0.7]),
+            top_down=np.array([True, True]),
+        )
+        grid.clear_top_down([(0, 0, 0)])
+        nptest.assert_array_equal(grid.top_down(), np.array([False, True]))
+        nptest.assert_array_equal(grid.weights(), np.array([1.0, 0.7]))
+
+        grid.clear_top_down(grid.top_down_voxels().index)
+        self.assertTrue(grid.top_down_voxels().empty)
+        nptest.assert_array_equal(grid.weights(), np.array([1.0, 0.7]))
+
+    def test_top_down_at_points_exact_membership_and_positive_weight(self) -> None:
+        grid = VoxelGrid(
+            voxel_size=0.01,
+            voxels=[(0, 0, 0), (1, 0, 0), (2, 0, 0)],
+            weights=np.array([1.0, -1.0, 1.0]),
+            top_down=np.array([True, True, False]),
+        )
+        points = np.array(
+            [
+                [0.005, 0.005, 0.005],  # in active top-down voxel (0, 0, 0)
+                [0.015, 0.005, 0.005],  # in inhibited top-down voxel (1, 0, 0)
+                [0.025, 0.005, 0.005],  # in bottom-up voxel (2, 0, 0)
+                [0.095, 0.005, 0.005],  # unoccupied
+            ]
+        )
+        nptest.assert_array_equal(
+            grid.top_down_at_points(points),
+            np.array([True, False, False, False]),
+        )
+        self.assertEqual(len(grid.top_down_at_points(np.empty((0, 3)))), 0)
+
+    def test_from_pandas_defaults_missing_top_down_to_false(self) -> None:
+        df = pd.DataFrame(
+            {"weight": [0.5]},
+            index=pd.MultiIndex.from_tuples([(0, 0, 0)], names=VOXEL_LEVELS),
+        )
+        grid = VoxelGrid.from_pandas(0.01, df)
+        nptest.assert_array_equal(grid.top_down(), np.array([False]))
+
+    def test_union_fresh_proposal_overwrites_top_down_tag_on_overlap(self) -> None:
+        grid_a = VoxelGrid(
+            voxel_size=0.01,
+            voxels=[(0, 0, 0), (1, 0, 0)],
+            weights=np.array([1.0, 1.0]),
+            top_down=np.array([True, True]),
+        )
+        grid_b = VoxelGrid(
+            voxel_size=0.01,
+            voxels=[(0, 0, 0), (2, 0, 0)],
+            weights=np.array([0.8, 1.0]),
+            top_down=np.array([False, True]),
+        )
+        merged = Union()(grid_a, grid_b)
+        df = merged.to_pandas()
+        # (0, 0, 0) overlapped -> grid_b (bottom-up) wins
+        self.assertFalse(bool(df.loc[(0, 0, 0), "top_down"]))
+        # (1, 0, 0) only in grid_a -> kept
+        self.assertTrue(bool(df.loc[(1, 0, 0), "top_down"]))
+        # (2, 0, 0) only in grid_b -> kept
+        self.assertTrue(bool(df.loc[(2, 0, 0), "top_down"]))

@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal, Self
 
 import numpy as np
@@ -74,6 +74,9 @@ class BurstSamplingTelemetry:
     evidence_slopes: npt.NDArray[np.float64]
     removed_ids: npt.NDArray[np.int_]
     max_slope: float
+    null_removed_ids: npt.NDArray[np.int_] = field(
+        default_factory=lambda: np.array([], dtype=np.int_)
+    )
 
 
 class BurstSamplingHypothesesUpdater:
@@ -409,6 +412,129 @@ class BurstSamplingHypothesesUpdater:
             }
 
         return hypotheses_update, telemetry
+
+    def process_null_observation(
+        self,
+        hypotheses: Hypotheses,
+        graph_id: str,
+        input_channel: str,
+    ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
+        """Apply the null-observation rule to already-displaced hypotheses.
+
+        Runs slope-based deletion as on a normal step, samples no new hypotheses,
+        force-removes any retained hypothesis that predicts a surface within
+        ``max_match_distance`` of ``input_channel`` (regardless of age or slope),
+        and pushes surviving hypotheses' unchanged evidence into the slope tracker.
+
+        Args:
+            hypotheses: Already-displaced hypothesis space for ``graph_id``.
+            graph_id: Identifier of the graph being updated.
+            input_channel: Sensor channel for the null observation.
+
+        Returns:
+            Tuple of updated hypotheses (or None if ``input_channel`` is not stored
+            in the graph) and telemetry dictionary.
+        """
+        if input_channel not in self.graph_memory.get_input_channels_in_graph(graph_id):
+            return None, {}
+
+        if graph_id not in self.evidence_slope_trackers:
+            self.evidence_slope_trackers[graph_id] = EvidenceSlopeTracker()
+        tracker = self.evidence_slope_trackers[graph_id]
+
+        if hypotheses.count == 0:
+            empty_ids = np.array([], dtype=np.int_)
+            if self.include_telemetry:
+                telemetry: dict[str, Any] = asdict(
+                    BurstSamplingTelemetry(
+                        displacer_telemetry=HypothesisDisplacerTelemetry(
+                            mlh_prediction_error=None
+                        ),
+                        added_ids=empty_ids,
+                        ages=tracker.hyp_ages(),
+                        evidence_slopes=tracker.calculate_slopes(),
+                        removed_ids=empty_ids,
+                        max_slope=self._max_global_slope(),
+                        null_removed_ids=empty_ids,
+                    )
+                )
+            else:
+                telemetry = {
+                    "mlh_prediction_error": None,
+                    "null_removed_ids": empty_ids,
+                }
+            return hypotheses, telemetry
+
+        pre_mlh_id = int(np.argmax(hypotheses.evidence))
+
+        if tracker.total_size() == 0:
+            tracker.add_hyp(hypotheses.count)
+
+        hypotheses_selection = tracker.select_hypotheses(
+            slope_threshold=self.deletion_trigger_slope,
+        )
+        slope_removed_ids = hypotheses_selection.ids_to_remove
+        retained_orig_ids = hypotheses_selection.ids_to_retain
+        retained = self._sample_existing_hypotheses(
+            hypotheses_selection=hypotheses_selection,
+            hypotheses=hypotheses,
+            tracker=tracker,
+        )
+
+        if retained.count > 0:
+            predicting_mask = self._hypotheses_displacer.predicts_surface(
+                retained, graph_id, input_channel
+            )
+            null_remove_local_ids = np.flatnonzero(predicting_mask).astype(int)
+            surviving_local_ids = np.flatnonzero(~predicting_mask).astype(int)
+            null_removed_ids = retained_orig_ids[null_remove_local_ids]
+
+            if len(null_remove_local_ids) > 0:
+                tracker.remove_hyp(null_remove_local_ids)
+
+            if len(surviving_local_ids) == 0:
+                surviving = Hypotheses.empty()
+            else:
+                surviving = Hypotheses(
+                    locations=retained.locations[surviving_local_ids],
+                    poses=retained.poses[surviving_local_ids],
+                    evidence=retained.evidence[surviving_local_ids],
+                    possible=retained.possible[surviving_local_ids],
+                )
+        else:
+            null_removed_ids = np.array([], dtype=np.int_)
+            surviving = Hypotheses.empty()
+
+        tracker.update(surviving.evidence, num_channels=1)
+
+        all_removed_ids = np.sort(
+            np.concatenate([slope_removed_ids, null_removed_ids]).astype(np.int_)
+        )
+        mlh_prediction_error = (
+            1.0 if bool(np.isin(pre_mlh_id, all_removed_ids)) else 0.0
+        )
+
+        if self.include_telemetry:
+            telemetry = asdict(
+                BurstSamplingTelemetry(
+                    displacer_telemetry=HypothesisDisplacerTelemetry(
+                        mlh_prediction_error=mlh_prediction_error
+                    ),
+                    added_ids=np.array([], dtype=np.int_),
+                    ages=tracker.hyp_ages(),
+                    evidence_slopes=tracker.calculate_slopes(),
+                    removed_ids=all_removed_ids,
+                    max_slope=self._max_global_slope(),
+                    null_removed_ids=null_removed_ids,
+                )
+            )
+        else:
+            telemetry = {
+                "mlh_prediction_error": mlh_prediction_error,
+                "null_removed_ids": null_removed_ids,
+            }
+
+        return surviving, telemetry
 
     def _num_hyps_per_node(self, features: dict[str, Any]) -> int:
         """Calculate the number of hypotheses per node.

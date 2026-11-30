@@ -18,6 +18,11 @@ import pandas as pd
 from tbp.monty.attention.decay import LinearWeightDecay, VoxelGridWeightDecay
 from tbp.monty.attention.goal_filter import GoalFilter, HardGoalFilter
 from tbp.monty.attention.merge import Union, VoxelGridMerge
+from tbp.monty.attention.null_observation import (
+    NoopNullObservationPolicy,
+    NullObservationPolicy,
+)
+from tbp.monty.attention.percept_filter import NoopPerceptFilter, PerceptFilter
 from tbp.monty.attention.telemetry import (
     AttentionSystemTelemetry,
     NoopAttentionSystemTelemetry,
@@ -28,7 +33,7 @@ from tbp.monty.attention.voxel_grid import (
     voxelize_and_bin_points,
 )
 from tbp.monty.attention.weight_pooler import WeightPooler, negative_priority_max_pool
-from tbp.monty.cmp import AttentionRegion, Goal
+from tbp.monty.cmp import AttentionRegion, Goal, Message
 from tbp.monty.memento import Memento
 
 
@@ -36,6 +41,10 @@ class AttentionSystem(Protocol):
     def step(
         self, goals: Sequence[Goal], regions: Sequence[AttentionRegion]
     ) -> list[Goal]: ...
+
+    def attend(
+        self, percepts: Sequence[Message | None]
+    ) -> list[Message | None]: ...
 
     def reset(self) -> None: ...
 
@@ -49,6 +58,11 @@ class NoopAttentionSystem(AttentionSystem):
         regions: Sequence[AttentionRegion],  # noqa: ARG002
     ) -> list[Goal]:
         return list(goals)
+
+    def attend(
+        self, percepts: Sequence[Message | None]
+    ) -> list[Message | None]:
+        return list(percepts)
 
     def reset(self) -> None:
         """Nothing to reset."""
@@ -66,6 +80,8 @@ class DefaultAttentionSystem(AttentionSystem):
     _decay: VoxelGridWeightDecay
     _merge: VoxelGridMerge
     _goal_filter: GoalFilter
+    _percept_filter: PerceptFilter
+    _null_policy: NullObservationPolicy
     _grid: VoxelGrid
 
     def __init__(
@@ -75,6 +91,8 @@ class DefaultAttentionSystem(AttentionSystem):
         decay: VoxelGridWeightDecay | None = None,
         merge: VoxelGridMerge | None = None,
         goal_filter: GoalFilter | None = None,
+        percept_filter: PerceptFilter | None = None,
+        null_observation_policy: NullObservationPolicy | None = None,
         telemetry: AttentionSystemTelemetry | None = None,
     ) -> None:
         self._voxel_size = voxel_size
@@ -82,6 +100,14 @@ class DefaultAttentionSystem(AttentionSystem):
         self._decay = LinearWeightDecay() if decay is None else decay
         self._merge = Union() if merge is None else merge
         self._goal_filter = HardGoalFilter() if goal_filter is None else goal_filter
+        self._percept_filter = (
+            NoopPerceptFilter() if percept_filter is None else percept_filter
+        )
+        self._null_policy = (
+            NoopNullObservationPolicy()
+            if null_observation_policy is None
+            else null_observation_policy
+        )
         self._grid = VoxelGrid.empty(self._voxel_size)
         self._telemetry = (
             NoopAttentionSystemTelemetry() if telemetry is None else telemetry
@@ -111,6 +137,38 @@ class DefaultAttentionSystem(AttentionSystem):
         self._telemetry.grid(self._grid)
         return self._goal_filter(self._grid, goals)
 
+    def attend(
+        self, percepts: Sequence[Message | None]
+    ) -> list[Message | None]:
+        """Evaluate top-down expectations and filter sensory percepts.
+
+        If the null observation policy triggers (an active top-down expectation
+        was missed), its NullMessages are returned directly. Otherwise, the
+        percept filter is applied.
+
+        Args:
+            percepts: Raw sensor-module percepts for the current step (may include
+                ``None`` entries from non-CMP sensor modules like view_finder).
+
+        Returns:
+            Percepts to deliver to the learning modules, preserving index alignment.
+        """
+        nulls = self._null_policy(self._grid, percepts, telemetry=self._telemetry)
+        if nulls is not None:
+            return nulls
+        filtered = self._percept_filter(self._grid, percepts)
+        filtered_sender_ids = [
+            after.sender_id
+            for before, after in zip(percepts, filtered, strict=True)
+            if before is not None
+            and after is not None
+            and before.process_features_in_lm
+            and not after.process_features_in_lm
+        ]
+        if filtered_sender_ids:
+            self._telemetry.percept_filtering(filtered_sender_ids)
+        return filtered
+
     def reset(self) -> None:
         self._grid = VoxelGrid.empty(self._voxel_size)
         self._telemetry.reset()
@@ -137,6 +195,7 @@ class DefaultAttentionSystem(AttentionSystem):
             self._voxel_size,
             region.locations,
             region.weights,
+            region.top_down,
         )
 
         df = self._pool_weights(points)
@@ -144,8 +203,13 @@ class DefaultAttentionSystem(AttentionSystem):
         return VoxelGrid.from_pandas(self._voxel_size, df)
 
     def _pool_weights(self, points: pd.DataFrame) -> pd.DataFrame:
-        weights = points.groupby("voxel")["weight"].agg(self._weight_pooler)
+        grouped = points.groupby("voxel")
+        weights = grouped["weight"].agg(self._weight_pooler)
+        if "top_down" in points.columns:
+            top_down = grouped["top_down"].any().to_numpy(dtype=bool)
+        else:
+            top_down = np.zeros(len(weights), dtype=bool)
         return pd.DataFrame(
-            {"weight": weights.to_numpy()},
+            {"weight": weights.to_numpy(), "top_down": top_down},
             index=pd.MultiIndex.from_tuples(weights.index, names=VOXEL_LEVELS),
         )
