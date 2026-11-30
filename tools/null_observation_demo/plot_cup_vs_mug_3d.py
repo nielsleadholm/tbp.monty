@@ -286,22 +286,44 @@ def generate_cup_and_mug_assets(assets_dir: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def _make_simulator(assets_dir: Path) -> MuJoCoSimulator:
+PERIPH_OFFSETS = (
+    (-0.005, -0.005, 0.0),
+    (0.000, -0.005, 0.0),
+    (0.005, -0.005, 0.0),
+    (-0.005, 0.000, 0.0),
+    (0.005, 0.000, 0.0),
+    (-0.005, 0.005, 0.0),
+    (0.000, 0.005, 0.0),
+    (0.005, 0.005, 0.0),
+)
+
+
+def _make_simulator(
+    assets_dir: Path, *, with_peripheral_sms: bool = False
+) -> MuJoCoSimulator:
+    sensor_configs = {
+        SensorID("patch"): SensorConfig(
+            position=(0.0, 0.0, 0.0),
+            resolution=Resolution2D(width=64, height=64),
+            zoom=10.0,
+        ),
+        SensorID("view_finder"): SensorConfig(
+            position=(0.0, 0.0, 0.03),
+            resolution=Resolution2D(width=64, height=64),
+            zoom=1.0,
+        ),
+    }
+    if with_peripheral_sms:
+        for i, pos in enumerate(PERIPH_OFFSETS):
+            sensor_configs[SensorID(f"patch_periph_{i}")] = SensorConfig(
+                position=pos,
+                resolution=Resolution2D(width=16, height=16),
+                zoom=10.0,
+            )
     agent = partial(
         SurfaceAgent,
         agent_id=AgentID("agent_id_0"),
-        sensor_configs={
-            SensorID("patch"): SensorConfig(
-                position=(0.0, 0.0, 0.0),
-                resolution=Resolution2D(width=64, height=64),
-                zoom=10.0,
-            ),
-            SensorID("view_finder"): SensorConfig(
-                position=(0.0, 0.0, 0.03),
-                resolution=Resolution2D(width=64, height=64),
-                zoom=1.0,
-            ),
-        },
+        sensor_configs=sensor_configs,
         position=(0.0, 1.5, 0.14),
     )
     return MuJoCoSimulator(
@@ -320,17 +342,27 @@ def _apply_transforms(
     return obs
 
 
-def _make_transforms() -> list:
+def _make_transforms(*, with_peripheral_sms: bool = False) -> list:
+    sensor_ids = [SensorID("patch"), SensorID("view_finder")]
+    resolutions = [[64, 64], [64, 64]]
+    zooms = [10.0, 1.0]
+    depth_clip_sensors = [0]
+    if with_peripheral_sms:
+        for i in range(len(PERIPH_OFFSETS)):
+            sensor_ids.append(SensorID(f"patch_periph_{i}"))
+            resolutions.append([16, 16])
+            zooms.append(10.0)
+            depth_clip_sensors.append(len(sensor_ids) - 1)
     return [
         DepthTo3DLocations(
             agent_id=AgentID("agent_id_0"),
-            sensor_ids=[SensorID("patch"), SensorID("view_finder")],
-            resolutions=[[64, 64], [64, 64]],
+            sensor_ids=sensor_ids,
+            resolutions=resolutions,
             world_coord=True,
-            zooms=[10.0, 1.0],
+            zooms=zooms,
             get_all_points=True,
             use_semantic_sensor=False,
-            depth_clip_sensors=[0],
+            depth_clip_sensors=depth_clip_sensors,
             clip_value=0.05,
         ),
     ]
@@ -366,6 +398,7 @@ def _make_monty(
     use_goal_driven_actions: bool,
     min_post_goal_success_steps: int = 3,
     trained_lm: EvidenceGraphLM | None = None,
+    with_peripheral_sms: bool = False,
 ) -> MontyForEvidenceGraphMatching:
     if trained_lm is not None:
         lm = copy.deepcopy(trained_lm)
@@ -438,14 +471,29 @@ def _make_monty(
         transforms=[],
     )
 
+    sensor_modules = [patch_sm, vf_sm]
+    sm_to_agent_dict = {
+        "patch": AgentID("agent_id_0"),
+        "view_finder": AgentID("agent_id_0"),
+    }
+    if with_peripheral_sms:
+        for i in range(len(PERIPH_OFFSETS)):
+            sid = f"patch_periph_{i}"
+            sensor_modules.append(
+                CameraSM(
+                    sensor_module_id=sid,
+                    is_surface_sm=False,
+                    features=["pose_vectors", "pose_fully_defined", "on_object"],
+                    save_raw_obs=False,
+                )
+            )
+            sm_to_agent_dict[sid] = AgentID("agent_id_0")
+
     return MontyForEvidenceGraphMatching(
-        sensor_modules=[patch_sm, vf_sm],
+        sensor_modules=sensor_modules,
         learning_modules=[lm],
         motor_system=_make_motor_system(use_goal_driven_actions),
-        sm_to_agent_dict={
-            "patch": AgentID("agent_id_0"),
-            "view_finder": AgentID("agent_id_0"),
-        },
+        sm_to_agent_dict=sm_to_agent_dict,
         sm_to_lm_matrix=[[0]],
         lm_to_lm_matrix=None,
         lm_to_lm_vote_matrix=None,
@@ -638,8 +686,8 @@ def _run_eval_episode(
     Returns:
         Dictionary of trajectories, evidence curves, hypothesis counts, and snapshots.
     """
-    sim = _make_simulator(assets_dir)
-    transforms = _make_transforms()
+    sim = _make_simulator(assets_dir, with_peripheral_sms=use_null_observations)
+    transforms = _make_transforms(with_peripheral_sms=use_null_observations)
     telemetry = DefaultAttentionSystemTelemetry()
     if use_null_observations:
         attention: AttentionSystem = DefaultAttentionSystem(
@@ -655,6 +703,7 @@ def _run_eval_episode(
         use_goal_driven_actions=True,
         min_post_goal_success_steps=3,
         trained_lm=trained_lm,
+        with_peripheral_sms=use_null_observations,
     )
     monty.set_experiment_mode(ExperimentMode.EVAL)
     lm = monty.learning_modules[0]
@@ -788,13 +837,18 @@ def _run_eval_episode(
                             for k in ("cup", "mug")
                         }
                         displacer = lm.hypotheses_updater._hypotheses_displacer
-                        pred_mask = {
-                            k: (
-                                displacer.surface_nearness(
-                                    displaced[k], k, "patch", max_distance=voxel_size
-                                )
-                                > 0
+                        dists_by_obj = {
+                            k: displacer.nearest_node_distances(
+                                displaced[k], k, "patch"
                             )
+                            for k in ("cup", "mug")
+                        }
+                        cull_mask = {
+                            k: dists_by_obj[k] <= voxel_size for k in ("cup", "mug")
+                        }
+                        taper_mask = {
+                            k: (dists_by_obj[k] > voxel_size)
+                            & (dists_by_obj[k] < lm.max_match_distance)
                             for k in ("cup", "mug")
                         }
                         first_null_snapshot = {
@@ -804,7 +858,8 @@ def _run_eval_episode(
                             if raw_sm is not None
                             else False,
                             "displaced": displaced,
-                            "pred_mask": pred_mask,
+                            "cull_mask": cull_mask,
+                            "taper_mask": taper_mask,
                             "vf_rgb": obs[AgentID("agent_id_0")][
                                 SensorID("view_finder")
                             ]["rgba"][:, :, :3].copy(),
@@ -882,18 +937,20 @@ def plot_cup_vs_mug(
         w / 2, h / 2, marker="+", color="#ff2a6d", markersize=18, markeredgewidth=2.5
     )
     if snap is not None:
-        n_rem_mug = int(np.sum(snap["pred_mask"]["mug"]))
-        n_rem_cup = int(np.sum(snap["pred_mask"]["cup"]))
+        n_cull_mug = int(np.sum(snap["cull_mask"]["mug"]))
+        n_taper_mug = int(np.sum(snap["taper_mask"]["mug"]))
+        n_cull_cup = int(np.sum(snap["cull_mask"]["cup"]))
         miss_desc = (
             "No handle at target (ray hits cup wall behind) -> NullMessage!"
             if snap["raw_on_object"]
-            else "Center sees empty space -> NullMessage!"
+            else "All 9 patches see empty space -> NullMessage!"
         )
         ax_jump.set_title(
             f"Jump to Expected Handle (Step {snap['step_idx']})\n"
             f"{miss_desc}\n"
-            f"Penalized: mug={n_rem_mug} hyps, cup={n_rem_cup} hyps",
-            fontsize=9.5,
+            f"Mug: {n_cull_mug} culled (<=5mm), {n_taper_mug} tapered (5-10mm) | "
+            f"Cup: {n_cull_cup}",
+            fontsize=9.2,
         )
     else:
         ax_jump.set_title("Jump Viewfinder Snapshot", fontsize=10)
@@ -923,16 +980,17 @@ def plot_cup_vs_mug(
     if snap is not None:
         # Show displaced hypotheses in each object's model frame!
         cup_disp = snap["displaced"]["cup"].locations
-        cup_rem = snap["pred_mask"]["cup"]
+        cup_cull = snap["cull_mask"]["cup"]
         mug_disp = snap["displaced"]["mug"].locations
-        mug_rem = snap["pred_mask"]["mug"]
+        mug_cull = snap["cull_mask"]["mug"]
+        mug_taper = snap["taper_mask"]["mug"]
         cup_center = np.mean(cup_nodes, axis=0)
         mug_center = np.mean(mug_nodes, axis=0)
         near_cup = np.linalg.norm(cup_disp - cup_center, axis=1) < 0.14
         near_mug = np.linalg.norm(mug_disp - mug_center, axis=1) < 0.14
 
-        if np.any(near_cup & ~cup_rem):
-            pts = cup_disp[near_cup & ~cup_rem]
+        if np.any(near_cup & ~cup_cull):
+            pts = cup_disp[near_cup & ~cup_cull]
             ax3d.scatter(
                 pts[:, 0] - 0.10,
                 pts[:, 2],
@@ -942,8 +1000,21 @@ def plot_cup_vs_mug(
                 alpha=0.75,
                 label="Clamped hyp (cup)",
             )
-        if np.any(near_mug & mug_rem):
-            pts = mug_disp[near_mug & mug_rem]
+        if np.any(near_mug & mug_taper):
+            pts = mug_disp[near_mug & mug_taper]
+            ax3d.scatter(
+                pts[:, 0] + 0.10,
+                pts[:, 2],
+                pts[:, 1],
+                s=38,
+                marker="^",
+                color="#9467bd",
+                alpha=0.85,
+                label="Tapered mug hyp (5-10 mm)",
+                zorder=4,
+            )
+        if np.any(near_mug & mug_cull):
+            pts = mug_disp[near_mug & mug_cull]
             ax3d.scatter(
                 pts[:, 0] + 0.10,
                 pts[:, 2],
@@ -951,13 +1022,13 @@ def plot_cup_vs_mug(
                 s=55,
                 marker="X",
                 color="#d62728",
-                label="Penalized hyp (mug predicted handle)",
+                label="Culled mug hyp (<=5 mm)",
                 zorder=5,
             )
     ax3d.set_xlabel("X (cup left, mug right)")
     ax3d.set_ylabel("Z")
     ax3d.set_zlabel("Y (up)")
-    ax3d.set_title("Learned 3D Graphs & Null-Step Penalties", fontsize=10)
+    ax3d.set_title("Learned 3D Graphs & Two-Zone Null Rule", fontsize=10)
     ax3d.legend(loc="upper left", fontsize=7.5)
     ax3d.view_init(elev=18, azim=-60)
 

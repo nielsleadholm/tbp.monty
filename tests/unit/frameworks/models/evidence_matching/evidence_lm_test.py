@@ -1149,22 +1149,18 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
             places=6,
         )
 
-        # Compute expected nearness-based penalties for displaced 'i' hypotheses.
+        # Compute expected culled 'i' hypotheses (d <= max_match_distance / 2).
         null_loc = np.array([0.0, 4.5, 0.0])
         disp = null_loc - lm.buffer.last_location
         displaced_i = lm.hypotheses_updater.displace_hypotheses(
             lm._hypotheses["new_object1"], disp, "new_object1"
         )
-        expected_nearness_i = (
-            lm.hypotheses_updater._hypotheses_displacer.surface_nearness(
-                displaced_i, "new_object1", "patch"
-            )
+        dists_i = lm.hypotheses_updater._hypotheses_displacer.nearest_node_distances(
+            displaced_i, "new_object1", "patch"
         )
-        self.assertGreater(int(np.sum(expected_nearness_i > 0)), 0)
-        expected_ev_i_after = (
-            ev_dotted_before
-            - expected_nearness_i * lm.hypotheses_updater.null_observation_penalty
-        )
+        expected_culled_i = int(np.sum(dists_i <= lm.max_match_distance / 2.0))
+        self.assertGreater(expected_culled_i, 0)
+        count_i_before = lm._hypotheses["new_object1"].count
         count_dotless_before = lm._hypotheses["new_object0"].count
 
         # Feed NullMessage at the dot location.
@@ -1172,9 +1168,10 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         lm.add_lm_processing_to_buffer_stats(lm_processed=True)
         lm.matching_step(self.ctx, [null_msg])
 
-        # 'i' hypotheses predicting the dot lost evidence linearly by nearness.
-        np.testing.assert_allclose(
-            lm._hypotheses["new_object1"].evidence, expected_ev_i_after
+        # 'i' hypotheses predicting the dot within cull_radius were culled.
+        self.assertEqual(
+            lm._hypotheses["new_object1"].count,
+            count_i_before - expected_culled_i,
         )
         # All dotless-i hypotheses survived with unchanged evidence.
         self.assertEqual(lm._hypotheses["new_object0"].count, count_dotless_before)
@@ -1259,23 +1256,33 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
             float(np.max(lm2._hypotheses["new_object1"].evidence)), max_before_1
         )
 
-    def test_null_observation_uses_attention_voxel_size_as_cutoff(self) -> None:
-        # With voxel_size=0.05 (< max_match_distance=0.25), a null offset by 0.1
-        # from the dot node is within max_match_distance (0.25) but outside
-        # voxel_size (0.05) -> 0 penalty!
+    def test_null_observation_two_zone_cull_and_taper(self) -> None:
+        # With voxel_size=0.05 and max_match_distance=0.25:
+        #   - d <= 0.05 -> culled
+        #   - 0.05 < d < 0.25 -> tapered linearly from -5.0 to 0.0
+        #   - d >= 0.25 -> clamped (0.0)
         lm = self._build_i_vs_dotless_i_lm()
         for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
             lm.add_lm_processing_to_buffer_stats(lm_processed=True)
             lm.matching_step(self.ctx, [obs])
 
+        count_i_before = lm._hypotheses["new_object1"].count
         ev_i_before = lm._hypotheses["new_object1"].evidence.copy()
-        null_offset_msg = NullMessage(
-            location=np.array([0.1, 4.5, 0.0]),
+        mlh_idx = int(np.argmax(ev_i_before))
+        # Offset by 0.15 from the dot -> halfway between 0.05 (cull) and 0.25 (0)!
+        # Should NOT cull aligned 'i' hyps, but SHOULD taper their evidence by -2.5.
+        null_taper_msg = NullMessage(
+            location=np.array([0.15, 4.5, 0.0]),
             sender_id="patch",
             info={"voxel_size": 0.05},
         )
         lm.add_lm_processing_to_buffer_stats(lm_processed=True)
-        lm.matching_step(self.ctx, [null_offset_msg])
-        np.testing.assert_array_equal(
-            lm._hypotheses["new_object1"].evidence, ev_i_before
+        lm.matching_step(self.ctx, [null_taper_msg])
+        self.assertEqual(lm._hypotheses["new_object1"].count, count_i_before)
+        # Top 'i' MLH was at d=0.15 -> taper=(0.25-0.15)/(0.25-0.05)=0.5 -> -2.5!
+        self.assertAlmostEqual(
+            float(ev_i_before[mlh_idx])
+            - float(lm._hypotheses["new_object1"].evidence[mlh_idx]),
+            2.5,
+            places=5,
         )

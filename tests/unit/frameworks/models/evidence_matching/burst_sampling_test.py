@@ -1071,13 +1071,14 @@ class BurstSamplingNullObservationTest(TestCase):
         include_telemetry: bool = False,
         deletion_trigger_slope: float = 0.5,
         null_observation_penalty: float = 5.0,
+        max_match_distance: float = 0.01,
     ) -> tuple[BurstSamplingHypothesesUpdater, Mock]:
         mock_graph_memory = Mock()
         mock_graph_memory.get_input_channels_in_graph = Mock(return_value=["patch"])
         updater = BurstSamplingHypothesesUpdater(
             feature_weights={},
             graph_memory=mock_graph_memory,
-            max_match_distance=0.05,
+            max_match_distance=max_match_distance,
             tolerances={},
             evidence_threshold_config="all",
             deletion_trigger_slope=deletion_trigger_slope,
@@ -1090,96 +1091,104 @@ class BurstSamplingNullObservationTest(TestCase):
         with self.assertRaises(ValueError):
             self._make_updater(null_observation_penalty=-1.0)
 
-    def test_penalizes_linearly_by_nearness_and_clamps_distant_hypotheses(
+    def test_culls_within_5mm_tapers_5_to_10mm_and_clamps_beyond_10mm(
         self,
     ) -> None:
         updater, _ = self._make_updater(
-            include_telemetry=True, null_observation_penalty=10.0
+            include_telemetry=True,
+            null_observation_penalty=5.0,
+            max_match_distance=0.01,
         )
+        # 5 hypotheses:
+        #   0 (MLH): d=2.0mm <= 5mm -> CULLED completely
+        #   1:       d=5.0mm <= 5mm -> CULLED completely (boundary)
+        #   2:       d=7.5mm in (5mm, 10mm) -> tapered by 0.5 * 5.0 = -2.5
+        #   3:       d=10.0mm >= 10mm -> clamped (0.0)
+        #   4:       d=25.0mm >= 10mm -> clamped (0.0)
         hyps = Hypotheses(
-            evidence=np.array([10.0, 5.0, 8.0, 3.0]),
-            locations=np.zeros((4, 3)),
-            poses=np.tile(np.eye(3), (4, 1, 1)),
-            possible=np.array([True, False, True, False]),
+            evidence=np.array([20.0, 12.0, 10.0, 8.0, 6.0]),
+            locations=np.zeros((5, 3)),
+            poses=np.tile(np.eye(3), (5, 1, 1)),
+            possible=np.array([True, False, True, False, False]),
         )
         tracker = EvidenceSlopeTracker(window_size=10, min_age=5)
-        tracker.add_hyp(4)
+        tracker.add_hyp(5)
         tracker.update(hyps.evidence, num_channels=1)
         updater.evidence_slope_trackers["obj0"] = tracker
 
-        # Nearness values: hyp 0 (MLH) at d=0 (1.0), hyp 1 far (0.0),
-        # hyp 2 at half max_match_distance (0.5), hyp 3 at boundary (0.0).
         updater._hypotheses_displacer = Mock()
-        updater._hypotheses_displacer.surface_nearness = Mock(
-            return_value=np.array([1.0, 0.0, 0.5, 0.0])
+        updater._hypotheses_displacer.max_match_distance = 0.01
+        updater._hypotheses_displacer.nearest_node_distances = Mock(
+            return_value=np.array([0.002, 0.005, 0.0075, 0.01, 0.025])
         )
         updater.sampling_burst_steps = 3
 
-        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+        updated, telemetry = updater.process_null_observation(
+            hyps, "obj0", "patch", cull_distance=0.005
+        )
 
         assert updated is not None
         assert telemetry is not None
-        # No forced deletion on the null step itself; evidence drops proportionally.
-        self.assertEqual(updated.count, 4)
-        np.testing.assert_allclose(updated.evidence, np.array([0.0, 5.0, 3.0, 3.0]))
-        # Tracker stays in sync and ages increment.
-        self.assertEqual(tracker.total_size(), 4)
-        np.testing.assert_array_equal(tracker.hyp_ages(), np.array([2, 2, 2, 2]))
+        # Hyps 0 and 1 were culled; hyps 2, 3, 4 survived.
+        self.assertEqual(updated.count, 3)
+        np.testing.assert_allclose(updated.evidence, np.array([7.5, 8.0, 6.0]))
+        # Tracker stays in sync with surviving count and ages increment.
+        self.assertEqual(tracker.total_size(), 3)
+        np.testing.assert_array_equal(tracker.hyp_ages(), np.array([2, 2, 2]))
         # Burst steps were NOT consumed.
         self.assertEqual(updater.sampling_burst_steps, 3)
-        # Telemetry reports penalized ids and MLH prediction error == nearness[mlh].
-        np.testing.assert_array_equal(
-            telemetry["null_penalized_ids"], np.array([0, 2])
-        )
+        # Telemetry reports culled and penalized ids and MLH prediction error = 1.0.
+        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([0, 1]))
+        np.testing.assert_array_equal(telemetry["removed_ids"], np.array([0, 1]))
+        np.testing.assert_array_equal(telemetry["null_penalized_ids"], np.array([2]))
         self.assertEqual(len(telemetry["added_ids"]), 0)
         self.assertAlmostEqual(
             telemetry["displacer_telemetry"]["mlh_prediction_error"], 1.0
         )
 
-    def test_zero_distance_null_causes_slope_deletion_on_next_step_while_edge_survives(
+    def test_mlh_clamped_gives_zero_prediction_error_and_taper_boundary_near_5mm(
         self,
     ) -> None:
         updater, _ = self._make_updater(
-            deletion_trigger_slope=0.5, null_observation_penalty=15.0
+            include_telemetry=False,
+            null_observation_penalty=5.0,
+            max_match_distance=0.01,
         )
-        # 3 mature hypotheses that accumulated max +2.0/step over 8 steps (ev=16.0).
-        tracker = EvidenceSlopeTracker(window_size=10, min_age=5)
-        tracker.add_hyp(3)
-        for step in range(9):
-            tracker.update(np.full(3, float(step * 2.0)), num_channels=1)
-        updater.evidence_slope_trackers["obj0"] = tracker
-
         hyps = Hypotheses(
-            evidence=np.full(3, 16.0),
+            evidence=np.array([10.0, 9.0, 8.0]),
             locations=np.zeros((3, 3)),
             poses=np.tile(np.eye(3), (3, 1, 1)),
-            possible=np.ones(3, dtype=bool),
+            possible=np.array([True, False, False]),
         )
-        # hyp 0 at d=0.0 (nearness 1.0 -> -15.0),
-        # hyp 1 near edge (nearness 0.2 -> -3.0),
-        # hyp 2 at/beyond max_match_distance (nearness 0.0 -> 0.0).
+        tracker = EvidenceSlopeTracker()
+        tracker.add_hyp(3)
+        tracker.update(hyps.evidence, num_channels=1)
+        updater.evidence_slope_trackers["obj0"] = tracker
         updater._hypotheses_displacer = Mock()
-        updater._hypotheses_displacer.surface_nearness = Mock(
-            return_value=np.array([1.0, 0.2, 0.0])
+        updater._hypotheses_displacer.max_match_distance = 0.01
+        # hyp 0 (MLH): d=15mm -> clamped (0.0);
+        # hyp 1: d=6.0mm -> taper=(10-6)/(10-5)=0.8 -> -4.0;
+        # hyp 2: d=9.0mm -> taper=(10-9)/(10-5)=0.2 -> -1.0.
+        updater._hypotheses_displacer.nearest_node_distances = Mock(
+            return_value=np.array([0.015, 0.006, 0.009])
         )
 
-        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+        updated, telemetry = updater.process_null_observation(
+            hyps, "obj0", "patch", cull_distance=0.005
+        )
 
         assert updated is not None
         assert telemetry is not None
-        np.testing.assert_allclose(updated.evidence, np.array([1.0, 13.0, 16.0]))
-        # On the next step, slope selection deletes hyp 0 (slope (16-15)/9=0.11 < 0.5)
-        # while hyp 1 (slope (16-3)/9=1.44 >= 0.5) and hyp 2 (16/9=1.78 >= 0.5) survive!
-        next_selection = tracker.select_hypotheses(
-            slope_threshold=updater.deletion_trigger_slope
-        )
-        np.testing.assert_array_equal(next_selection.ids_to_remove, np.array([0]))
-        np.testing.assert_array_equal(next_selection.ids_to_retain, np.array([1, 2]))
+        self.assertEqual(updated.count, 3)
+        np.testing.assert_allclose(updated.evidence, np.array([10.0, 5.0, 7.0]))
+        self.assertAlmostEqual(telemetry["mlh_prediction_error"], 0.0)
+        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([]))
+        np.testing.assert_array_equal(telemetry["null_penalized_ids"], np.array([1, 2]))
 
-    def test_mlh_clamped_gives_zero_prediction_error(self) -> None:
-        updater, _ = self._make_updater(include_telemetry=False)
+    def test_all_hypotheses_culled_produces_empty_and_allows_later_burst(self) -> None:
+        updater, _ = self._make_updater(max_match_distance=0.01)
         hyps = Hypotheses(
-            evidence=np.array([10.0, 2.0]),
+            evidence=np.array([5.0, 4.0]),
             locations=np.zeros((2, 3)),
             poses=np.tile(np.eye(3), (2, 1, 1)),
             possible=np.array([True, False]),
@@ -1189,23 +1198,24 @@ class BurstSamplingNullObservationTest(TestCase):
         tracker.update(hyps.evidence, num_channels=1)
         updater.evidence_slope_trackers["obj0"] = tracker
         updater._hypotheses_displacer = Mock()
-        updater._hypotheses_displacer.surface_nearness = Mock(
-            return_value=np.array([0.0, 0.5])
+        updater._hypotheses_displacer.max_match_distance = 0.01
+        updater._hypotheses_displacer.nearest_node_distances = Mock(
+            return_value=np.array([0.001, 0.004])
         )
 
         updated, telemetry = updater.process_null_observation(
-            hyps, "obj0", "patch", max_distance=0.0025
+            hyps, "obj0", "patch", cull_distance=0.005
         )
 
         assert updated is not None
         assert telemetry is not None
-        self.assertEqual(updated.count, 2)
-        np.testing.assert_allclose(updated.evidence, np.array([10.0, 2.0 - 2.5]))
-        self.assertAlmostEqual(telemetry["mlh_prediction_error"], 0.0)
-        np.testing.assert_array_equal(telemetry["null_penalized_ids"], np.array([1]))
-        updater._hypotheses_displacer.surface_nearness.assert_called_once_with(
-            ANY, "obj0", "patch", max_distance=0.0025
-        )
+        self.assertEqual(updated.count, 0)
+        self.assertEqual(tracker.total_size(), 0)
+        self.assertAlmostEqual(telemetry["mlh_prediction_error"], 1.0)
+        with updater:
+            self.assertEqual(
+                updater.sampling_burst_steps, updater.sampling_burst_duration
+            )
 
     def test_unavailable_channel_returns_none(self) -> None:
         updater, mock_gm = self._make_updater()

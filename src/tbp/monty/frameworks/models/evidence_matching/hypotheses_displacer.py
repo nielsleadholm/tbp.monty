@@ -93,6 +93,24 @@ class HypothesesDisplacer(Protocol):
         """
         ...
 
+    def nearest_node_distances(
+        self,
+        hypotheses: Hypotheses,
+        graph_id: str,
+        input_channel: str,
+    ) -> npt.NDArray[np.float64]:
+        """Return Euclidean distance from each hypothesis to the nearest stored node.
+
+        Args:
+            hypotheses: Already-displaced hypotheses for ``graph_id``.
+            graph_id: Identifier of the graph being queried.
+            input_channel: Sensor channel to query in the graph.
+
+        Returns:
+            Float array of shape (H,) with non-negative Euclidean distances.
+        """
+        ...
+
     def predicts_surface(
         self,
         hypotheses: Hypotheses,
@@ -269,6 +287,34 @@ class DefaultHypothesesDisplacer:
             possible=hypotheses.possible,
         ), HypothesisDisplacerTelemetry(mlh_prediction_error=mlh_prediction_error)
 
+    def nearest_node_distances(
+        self,
+        hypotheses: Hypotheses,
+        graph_id: str,
+        input_channel: str,
+    ) -> npt.NDArray[np.float64]:
+        """Return Euclidean distance from each hypothesis to the nearest stored node.
+
+        Args:
+            hypotheses: Already-displaced hypotheses for ``graph_id``.
+            graph_id: Identifier of the graph being queried.
+            input_channel: Sensor channel to query in the graph.
+
+        Returns:
+            Float array of shape (H,) with non-negative Euclidean distances.
+        """
+        if hypotheses.count == 0:
+            return np.empty(0, dtype=np.float64)
+        graph = self.graph_memory.get_graph(graph_id, input_channel)
+        return np.asarray(
+            graph.find_nearest_neighbors(
+                hypotheses.locations,
+                num_neighbors=1,
+                return_distance=True,
+            ),
+            dtype=np.float64,
+        ).reshape(-1)
+
     def predicts_surface(
         self,
         hypotheses: Hypotheses,
@@ -291,15 +337,8 @@ class DefaultHypothesesDisplacer:
         """
         if hypotheses.count == 0:
             return np.empty(0, dtype=bool)
-        graph = self.graph_memory.get_graph(graph_id, input_channel)
-        dists = graph.find_nearest_neighbors(
-            hypotheses.locations,
-            num_neighbors=1,
-            return_distance=True,
-        )
-        return (
-            np.asarray(dists, dtype=np.float64).reshape(-1) <= self.max_match_distance
-        )
+        dists = self.nearest_node_distances(hypotheses, graph_id, input_channel)
+        return dists <= self.max_match_distance
 
     def surface_nearness(
         self,
@@ -327,15 +366,7 @@ class DefaultHypothesesDisplacer:
         """
         if hypotheses.count == 0:
             return np.empty(0, dtype=np.float64)
-        graph = self.graph_memory.get_graph(graph_id, input_channel)
-        dists = np.asarray(
-            graph.find_nearest_neighbors(
-                hypotheses.locations,
-                num_neighbors=1,
-                return_distance=True,
-            ),
-            dtype=np.float64,
-        ).reshape(-1)
+        dists = self.nearest_node_distances(hypotheses, graph_id, input_channel)
         cutoff = self.max_match_distance if max_distance is None else max_distance
         if cutoff <= 0:
             return (dists == 0.0).astype(np.float64)

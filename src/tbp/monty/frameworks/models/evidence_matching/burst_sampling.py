@@ -428,23 +428,26 @@ class BurstSamplingHypothesesUpdater:
         hypotheses: Hypotheses,
         graph_id: str,
         input_channel: str,
-        max_distance: float | None = None,
+        cull_distance: float | None = None,
     ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
-        """Apply the null-observation rule to already-displaced hypotheses.
+        """Apply the two-zone null-observation rule to already-displaced hypotheses.
 
         Runs slope-based deletion as on a normal step, samples no new hypotheses,
-        penalizes each retained hypothesis's evidence linearly by its nearness to
-        the nearest stored node of ``input_channel`` (full
-        ``null_observation_penalty`` at distance 0, 0 at or beyond
-        ``max_distance`` — defaulting to ``max_match_distance``), and pushes the
-        updated evidence into the slope tracker.
+        and evaluates each retained hypothesis's L2 distance ``d`` to the nearest
+        stored node of ``input_channel``:
+          - ``d <= cull_radius`` (``cull_distance`` if given, else
+            ``max_match_distance / 2``, i.e. 5 mm): hypothesis is force-culled.
+          - ``cull_radius < d < max_match_distance`` (5 mm to 10 mm): evidence
+            drops linearly from ``-null_observation_penalty`` (-5.0) at
+            ``cull_radius`` to ``0.0`` at ``max_match_distance``.
+          - ``d >= max_match_distance``: evidence is left unchanged (clamped).
 
         Args:
             hypotheses: Already-displaced hypothesis space for ``graph_id``.
             graph_id: Identifier of the graph being updated.
             input_channel: Sensor channel for the null observation.
-            max_distance: Optional upper distance cutoff (e.g. the attention
-                voxel size). Defaults to ``self.max_match_distance``.
+            cull_distance: Optional inner L2 cull radius (e.g. attention voxel
+                size). Defaults to ``max_match_distance / 2``.
 
         Returns:
             Tuple of updated hypotheses (or None if ``input_channel`` is not stored
@@ -498,29 +501,60 @@ class BurstSamplingHypothesesUpdater:
         )
 
         if retained.count > 0:
-            nearness = self._hypotheses_displacer.surface_nearness(
-                retained, graph_id, input_channel, max_distance=max_distance
+            dists = self._hypotheses_displacer.nearest_node_distances(
+                retained, graph_id, input_channel
             )
-            penalties = nearness * self.null_observation_penalty
-            updated_evidence = retained.evidence - penalties
-            null_penalized_ids = retained_orig_ids[penalties > 0]
-            updated = Hypotheses(
-                locations=retained.locations,
-                poses=retained.poses,
-                evidence=updated_evidence,
-                possible=retained.possible,
+            taper_radius = self._hypotheses_displacer.max_match_distance
+            cull_radius = (
+                taper_radius / 2.0 if cull_distance is None else cull_distance
             )
-            mlh_matches = np.flatnonzero(retained_orig_ids == pre_mlh_id)
-            mlh_prediction_error = (
-                float(nearness[mlh_matches[0]]) if len(mlh_matches) > 0 else 1.0
-            )
+
+            cull_mask = dists <= cull_radius
+            null_remove_local_ids = np.flatnonzero(cull_mask).astype(int)
+            surviving_local_ids = np.flatnonzero(~cull_mask).astype(int)
+            null_removed_ids = retained_orig_ids[null_remove_local_ids]
+
+            if len(null_remove_local_ids) > 0:
+                tracker.remove_hyp(null_remove_local_ids)
+
+            if len(surviving_local_ids) == 0:
+                surviving = Hypotheses.empty()
+                null_penalized_ids = np.array([], dtype=np.int_)
+                mlh_prediction_error = 1.0
+            else:
+                surv_dists = dists[surviving_local_ids]
+                if taper_radius > cull_radius:
+                    taper = np.clip(
+                        (taper_radius - surv_dists) / (taper_radius - cull_radius),
+                        0.0,
+                        1.0,
+                    )
+                else:
+                    taper = np.zeros_like(surv_dists)
+                penalties = taper * self.null_observation_penalty
+                surviving_evidence = retained.evidence[surviving_local_ids] - penalties
+                surviving_orig_ids = retained_orig_ids[surviving_local_ids]
+                null_penalized_ids = surviving_orig_ids[penalties > 0]
+                surviving = Hypotheses(
+                    locations=retained.locations[surviving_local_ids],
+                    poses=retained.poses[surviving_local_ids],
+                    evidence=surviving_evidence,
+                    possible=retained.possible[surviving_local_ids],
+                )
+                mlh_matches = np.flatnonzero(surviving_orig_ids == pre_mlh_id)
+                mlh_prediction_error = (
+                    float(taper[mlh_matches[0]]) if len(mlh_matches) > 0 else 1.0
+                )
         else:
+            null_removed_ids = np.array([], dtype=np.int_)
             null_penalized_ids = np.array([], dtype=np.int_)
-            updated = Hypotheses.empty()
+            surviving = Hypotheses.empty()
             mlh_prediction_error = 1.0
 
-        tracker.update(updated.evidence, num_channels=1)
-        empty_null_removed = np.array([], dtype=np.int_)
+        tracker.update(surviving.evidence, num_channels=1)
+        all_removed_ids = np.sort(
+            np.concatenate([slope_removed_ids, null_removed_ids]).astype(np.int_)
+        )
 
         if self.include_telemetry:
             telemetry = asdict(
@@ -531,20 +565,20 @@ class BurstSamplingHypothesesUpdater:
                     added_ids=np.array([], dtype=np.int_),
                     ages=tracker.hyp_ages(),
                     evidence_slopes=tracker.calculate_slopes(),
-                    removed_ids=slope_removed_ids,
+                    removed_ids=all_removed_ids,
                     max_slope=self._max_global_slope(),
-                    null_removed_ids=empty_null_removed,
+                    null_removed_ids=null_removed_ids,
                 )
             )
             telemetry["null_penalized_ids"] = null_penalized_ids
         else:
             telemetry = {
                 "mlh_prediction_error": mlh_prediction_error,
-                "null_removed_ids": empty_null_removed,
+                "null_removed_ids": null_removed_ids,
                 "null_penalized_ids": null_penalized_ids,
             }
 
-        return updated, telemetry
+        return surviving, telemetry
 
     def _num_hyps_per_node(self, features: dict[str, Any]) -> int:
         """Calculate the number of hypotheses per node.
