@@ -38,6 +38,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.patches import Rectangle
 from PIL import Image
 
 from tbp.monty.attention.attention_system import (
@@ -85,6 +86,14 @@ from tbp.monty.frameworks.sensors import Resolution2D, SensorConfig, SensorID
 from tbp.monty.geometry import Rotation
 from tbp.monty.simulators.mujoco.agents import SurfaceAgent
 from tbp.monty.simulators.mujoco.simulator import MuJoCoSimulator
+
+# Official TBP Scientific Notation Colors
+TBP_BLUE = "#00a0df"
+TBP_PINK = "#f737bd"
+TBP_PURPLE = "#5d11bf"
+TBP_GREEN = "#008e42"
+TBP_GOLD = "#ffbe31"
+TBP_GREY = "#7f8c8d"
 
 OBJECT_POS = (0.0, 1.5, 0.0)
 BODY_RADIUS = 0.042
@@ -223,30 +232,8 @@ def _write_obj(
 
 
 def _write_texture(path: Path, size: int = 256) -> None:
-    """Create a smooth asymmetric ceramic texture shared identically by cup & mug.
-
-    A smooth hue/brightness gradient around the body ensures the body's yaw and
-    height are uniquely identifiable from a few surface observations, while being
-    100% identical between ``cup`` and ``mug``. Columns u >= 0.85 provide a warm
-    terracotta color for the mug handle.
-    """
-    u = np.linspace(0.0, 1.0, size)[None, :]
-    v = np.linspace(0.0, 1.0, size)[:, None]
-
-    # Smooth asymmetric pattern on the body (u in [0, 0.8])
-    theta = (u / 0.8) * 2.0 * np.pi
-    r = 0.55 + 0.30 * np.cos(theta) + 0.12 * np.sin(2.0 * np.pi * v)
-    g = 0.50 + 0.30 * np.sin(theta) + 0.10 * np.cos(2.0 * np.pi * v)
-    b = 0.55 + 0.25 * (v - 0.5) - 0.15 * np.cos(theta - 0.8)
-
-    # Distinct warm accent on the handle strip (u >= 0.83)
-    handle_mask = u >= 0.83
-    r = np.where(handle_mask, 0.88, r)
-    g = np.where(handle_mask, 0.42, g)
-    b = np.where(handle_mask, 0.22, b)
-
-    rgb = np.stack([r, g, b], axis=-1)
-    rgb = np.clip(rgb * 255.0, 0, 255).astype(np.uint8)
+    """Create a uniform grey texture shared identically by cup and mug."""
+    rgb = np.full((size, size, 3), 175, dtype=np.uint8)
     Image.fromarray(rgb, mode="RGB").save(path)
 
 
@@ -677,8 +664,8 @@ def _run_eval_episode(
     trained_lm: EvidenceGraphLM,
     *,
     use_null_observations: bool,
-    max_steps: int = 300,
-    max_matching_steps: int = 45,
+    max_steps: int = 160,
+    max_matching_steps: int = 21,
     voxel_size: float = 0.005,
 ) -> dict:
     """Evaluate on ``cup`` (front-facing, identical to ``mug`` body) and log traces.
@@ -851,9 +838,17 @@ def _run_eval_episode(
                             & (dists_by_obj[k] < lm.max_match_distance)
                             for k in ("cup", "mug")
                         }
+                        agent_state = prop[AgentID("agent_id_0")]
+                        cam_pos = np.asarray(agent_state.position, dtype=np.float64)
+                        q = agent_state.rotation
+                        cam_rot = Rotation.from_quat(np.array([q.w, q.x, q.y, q.z]))
+                        cam_forward = cam_rot.apply(np.array([0.0, 0.0, -1.0]))
                         first_null_snapshot = {
                             "step_idx": step_idx,
                             "null_loc": att_sm.location.copy(),
+                            "voxel_size": voxel_size,
+                            "cam_pos": cam_pos,
+                            "cam_forward": cam_forward,
                             "raw_on_object": bool(raw_sm.get_on_object())
                             if raw_sm is not None
                             else False,
@@ -908,22 +903,29 @@ def plot_cup_vs_mug(
     output_path: Path,
 ) -> None:
     """Render 2x3 visualization comparing baseline vs. null obs in 3D MuJoCo."""
-    fig = plt.figure(figsize=(17, 10), dpi=150)
+    fig = plt.figure(figsize=(18.5, 10.5), dpi=150)
+    gs = fig.add_gridspec(
+        2, 3, width_ratios=[1.0, 1.35, 1.15], hspace=0.34, wspace=0.24
+    )
 
     # --- Top-Left: Rendered 3D Cup & Mug in MuJoCo ---
-    ax_objs = fig.add_subplot(2, 3, 1)
+    ax_objs = fig.add_subplot(gs[0, 0])
     divider = np.full((256, 8, 3), 255, dtype=np.uint8)
     combined_rgb = np.concatenate([cup_rgb, divider, mug_rgb], axis=1)
     ax_objs.imshow(combined_rgb)
     ax_objs.set_title(
         "3D MuJoCo Objects: Cup (left) vs. Mug (right)\n"
-        "(Identical body & texture; mug adds +X handle)",
+        "(Uniform grey; identical body, mug adds +X handle)",
         fontsize=10,
+        fontweight="bold",
     )
     ax_objs.axis("off")
 
-    # --- Top-Middle: Viewfinder during the off-object jump + 3D learned graphs ---
-    ax_jump = fig.add_subplot(2, 3, 2)
+    # --- Top-Middle: Viewfinder RGB + Side-On Jump View (Agent + Attention Cube) ---
+    gs_mid = gs[0, 1].subgridspec(1, 2, width_ratios=[0.9, 1.15], wspace=0.14)
+    ax_jump = fig.add_subplot(gs_mid[0, 0])
+    ax_side = fig.add_subplot(gs_mid[0, 1])
+
     snap = null_obs["first_null_snapshot"]
     if snap is not None:
         jump_img = snap["vf_rgb"]
@@ -934,220 +936,342 @@ def plot_cup_vs_mug(
     ax_jump.imshow(jump_img)
     h, w = jump_img.shape[:2]
     ax_jump.plot(
-        w / 2, h / 2, marker="+", color="#ff2a6d", markersize=18, markeredgewidth=2.5
+        w / 2, h / 2, marker="+", color=TBP_PINK, markersize=16, markeredgewidth=2.4
     )
+    ax_jump.set_title("Viewfinder After Jump", fontsize=9.5)
+    ax_jump.axis("off")
+
+    # Side-on view projected onto the jump azimuth plane (radial horizontal,
+    # world Y vertical, in mm relative to OBJECT_POS) so the jumped agent,
+    # gaze ray, and attention cube are always cleanly visible regardless of
+    # which yaw angle around the symmetric grey cup the agent jumped to.
+    obj_origin = np.array(OBJECT_POS, dtype=np.float64)
+    cup_mm = (cup_nodes - obj_origin) * 1000.0
+    mug_mm = (mug_nodes - obj_origin) * 1000.0
+
     if snap is not None:
+        cam_mm = (snap["cam_pos"] - obj_origin) * 1000.0
+        fwd = snap["cam_forward"]
+        null_mm = (snap["null_loc"] - obj_origin) * 1000.0
+        rad_xz = np.array([cam_mm[0], cam_mm[2]], dtype=np.float64)
+        rad_norm = float(np.linalg.norm(rad_xz))
+        rad_dir = rad_xz / rad_norm if rad_norm > 1e-6 else np.array([1.0, 0.0])
+    else:
+        rad_dir = np.array([1.0, 0.0])
+
+    # Project cup body points onto (radial, Y)
+    cup_r = cup_mm[:, 0] * rad_dir[0] + cup_mm[:, 2] * rad_dir[1]
+    ax_side.scatter(
+        cup_r,
+        cup_mm[:, 1],
+        s=14,
+        color=TBP_GREY,
+        alpha=0.55,
+        label="Cup body (observed)",
+        zorder=2,
+    )
+
+    if snap is not None:
+        cam_r = float(cam_mm[0] * rad_dir[0] + cam_mm[2] * rad_dir[1])
+        cam_y = float(cam_mm[1])
+        fwd_r = float(fwd[0] * rad_dir[0] + fwd[2] * rad_dir[1])
+        fwd_y = float(fwd[1])
+        null_r = float(null_mm[0] * rad_dir[0] + null_mm[2] * rad_dir[1])
+        null_y = float(null_mm[1])
+        vs_mm = snap["voxel_size"] * 1000.0
+        cube_mm = 3.0 * vs_mm  # 15 mm Gaussian-like cube
+
+        # 15x15 mm top-down attention cube (Purple) + 5x5 mm center voxel (Gold)
+        ax_side.add_patch(
+            Rectangle(
+                (null_r - cube_mm / 2.0, null_y - cube_mm / 2.0),
+                cube_mm,
+                cube_mm,
+                facecolor=TBP_PURPLE,
+                alpha=0.22,
+                edgecolor=TBP_PURPLE,
+                linewidth=1.8,
+                label="15x15 mm top-down cube",
+                zorder=4,
+            )
+        )
+        ax_side.add_patch(
+            Rectangle(
+                (null_r - vs_mm / 2.0, null_y - vs_mm / 2.0),
+                vs_mm,
+                vs_mm,
+                facecolor=TBP_GOLD,
+                alpha=0.85,
+                edgecolor=TBP_PURPLE,
+                linewidth=1.0,
+                label="5x5 mm center voxel",
+                zorder=5,
+            )
+        )
+        # Jumped agent camera + 50 mm gaze ray (Pink)
+        ray_end_r = cam_r + fwd_r * 50.0
+        ray_end_y = cam_y + fwd_y * 50.0
+        ax_side.plot(
+            [cam_r, ray_end_r],
+            [cam_y, ray_end_y],
+            color=TBP_PINK,
+            linewidth=2.4,
+            linestyle="--",
+            label="Gaze ray (50 mm reach)",
+            zorder=6,
+        )
+        ax_side.scatter(
+            [cam_r],
+            [cam_y],
+            s=120,
+            marker="^",
+            color=TBP_PINK,
+            edgecolors="black",
+            linewidths=0.8,
+            label="Jumped agent",
+            zorder=8,
+        )
+
         n_cull_mug = int(np.sum(snap["cull_mask"]["mug"]))
         n_taper_mug = int(np.sum(snap["taper_mask"]["mug"]))
         n_cull_cup = int(np.sum(snap["cull_mask"]["cup"]))
-        miss_desc = (
-            "No handle at target (ray hits cup wall behind) -> NullMessage!"
-            if snap["raw_on_object"]
-            else "All 9 patches see empty space -> NullMessage!"
+        ax_side.set_title(
+            f"Side-On View (Step {snap['step_idx']}): "
+            f"Mug {n_cull_mug} culled / {n_taper_mug} tapered | Cup {n_cull_cup}",
+            fontsize=8.6,
         )
-        ax_jump.set_title(
-            f"Jump to Expected Handle (Step {snap['step_idx']})\n"
-            f"{miss_desc}\n"
-            f"Mug: {n_cull_mug} culled (<=5mm), {n_taper_mug} tapered (5-10mm) | "
-            f"Cup: {n_cull_cup}",
-            fontsize=9.2,
-        )
+        max_r = max(135.0, cam_r + 25.0)
     else:
-        ax_jump.set_title("Jump Viewfinder Snapshot", fontsize=10)
-    ax_jump.axis("off")
+        ax_side.set_title("Side-On View", fontsize=9.5)
+        max_r = 135.0
 
-    # --- Top-Right: 3D Learned Models + Displaced Hypotheses on Null Step ---
-    ax3d = fig.add_subplot(2, 3, 3, projection="3d")
-    # Plot cup & mug learned graphs side-by-side (offset in X for clarity)
+    ax_side.set_aspect("equal", adjustable="box")
+    ax_side.set_xlim(-65, max_r)
+    ax_side.set_ylim(-85, 85)
+    ax_side.set_xlabel("Radial pos. in jump plane (mm)", fontsize=8.5)
+    ax_side.set_ylabel("World Y (mm)", fontsize=8.5)
+    ax_side.grid(visible=True, alpha=0.25)
+    ax_side.legend(loc="lower left", fontsize=6.5, framealpha=0.92, ncol=2)
+
+    # --- Top-Right: 3D Learned Models + Displaced Hypotheses (Isotropic 1:1:1!) ---
+    ax3d = fig.add_subplot(gs[0, 2], projection="3d")
+    x_shift = 75.0  # mm offset for side-by-side cup (left) and mug (right)
+    cup_plot = cup_mm.copy()
+    cup_plot[:, 0] -= x_shift
+    mug_plot = mug_mm.copy()
+    mug_plot[:, 0] += x_shift
+
     ax3d.scatter(
-        cup_nodes[:, 0] - 0.10,
-        cup_nodes[:, 2],
-        cup_nodes[:, 1],
-        s=10,
+        cup_plot[:, 0],
+        cup_plot[:, 2],
+        cup_plot[:, 1],
+        s=9,
         alpha=0.35,
-        color="#1f77b4",
+        color=TBP_BLUE,
         label="Learned 'cup' graph",
     )
     ax3d.scatter(
-        mug_nodes[:, 0] + 0.10,
-        mug_nodes[:, 2],
-        mug_nodes[:, 1],
-        s=10,
+        mug_plot[:, 0],
+        mug_plot[:, 2],
+        mug_plot[:, 1],
+        s=9,
         alpha=0.35,
-        color="#ff7f0e",
+        color=TBP_GOLD,
         label="Learned 'mug' graph",
     )
     if snap is not None:
-        # Show displaced hypotheses in each object's model frame!
-        cup_disp = snap["displaced"]["cup"].locations
+        cup_disp = (snap["displaced"]["cup"].locations - obj_origin) * 1000.0
         cup_cull = snap["cull_mask"]["cup"]
-        mug_disp = snap["displaced"]["mug"].locations
+        mug_disp = (snap["displaced"]["mug"].locations - obj_origin) * 1000.0
         mug_cull = snap["cull_mask"]["mug"]
         mug_taper = snap["taper_mask"]["mug"]
-        cup_center = np.mean(cup_nodes, axis=0)
-        mug_center = np.mean(mug_nodes, axis=0)
-        near_cup = np.linalg.norm(cup_disp - cup_center, axis=1) < 0.14
-        near_mug = np.linalg.norm(mug_disp - mug_center, axis=1) < 0.14
+        near_cup = np.linalg.norm(cup_disp, axis=1) < 120.0
+        near_mug = np.linalg.norm(mug_disp, axis=1) < 120.0
 
         if np.any(near_cup & ~cup_cull):
             pts = cup_disp[near_cup & ~cup_cull]
             ax3d.scatter(
-                pts[:, 0] - 0.10,
+                pts[:, 0] - x_shift,
                 pts[:, 2],
                 pts[:, 1],
-                s=22,
-                color="#2ca02c",
-                alpha=0.75,
-                label="Clamped hyp (cup)",
+                s=18,
+                color=TBP_GREEN,
+                alpha=0.55,
+                label="Clamped cup hyps",
             )
         if np.any(near_mug & mug_taper):
             pts = mug_disp[near_mug & mug_taper]
             ax3d.scatter(
-                pts[:, 0] + 0.10,
+                pts[:, 0] + x_shift,
                 pts[:, 2],
                 pts[:, 1],
-                s=38,
+                s=36,
                 marker="^",
-                color="#9467bd",
-                alpha=0.85,
-                label="Tapered mug hyp (5-10 mm)",
+                color=TBP_PURPLE,
+                alpha=0.9,
+                label="Tapered mug (5-10 mm)",
                 zorder=4,
             )
         if np.any(near_mug & mug_cull):
             pts = mug_disp[near_mug & mug_cull]
             ax3d.scatter(
-                pts[:, 0] + 0.10,
+                pts[:, 0] + x_shift,
                 pts[:, 2],
                 pts[:, 1],
-                s=55,
+                s=52,
                 marker="X",
-                color="#d62728",
-                label="Culled mug hyp (<=5 mm)",
+                color=TBP_PINK,
+                label="Culled mug (<=5 mm)",
                 zorder=5,
             )
-    ax3d.set_xlabel("X (cup left, mug right)")
-    ax3d.set_ylabel("Z")
-    ax3d.set_zlabel("Y (up)")
-    ax3d.set_title("Learned 3D Graphs & Two-Zone Null Rule", fontsize=10)
-    ax3d.legend(loc="upper left", fontsize=7.5)
-    ax3d.view_init(elev=18, azim=-60)
 
-    # --- Bottom-Left: Baseline Evidence Curve ---
-    ax_base = fig.add_subplot(2, 3, 4)
+    # Enforce true 1:1:1 millimeter aspect ratio so objects are never stretched!
+    x_lim = (-130.0, 175.0)
+    z_lim = (-70.0, 70.0)
+    y_lim = (-75.0, 75.0)
+    ax3d.set_xlim(*x_lim)
+    ax3d.set_ylim(*z_lim)
+    ax3d.set_zlim(*y_lim)
+    ax3d.set_yticks([-50, 0, 50])
+    ax3d.set_zticks([-50, 0, 50])
+    ax3d.set_box_aspect(
+        (x_lim[1] - x_lim[0], z_lim[1] - z_lim[0], y_lim[1] - y_lim[0])
+    )
+    ax3d.set_xlabel("X (mm)", fontsize=8.5)
+    ax3d.set_ylabel("Z (mm)", fontsize=8.5)
+    ax3d.set_zlabel("Y up (mm)", fontsize=8.5)
+    ax3d.set_title(
+        "Learned 3D Graphs & Two-Zone Null Rule\n(Isotropic 1:1:1 mm scale)",
+        fontsize=10,
+        fontweight="bold",
+    )
+    ax3d.legend(loc="upper left", fontsize=7.2)
+    ax3d.view_init(elev=18, azim=-62)
+
+    # --- Bottom-Left: Baseline Evidence Curve (steps 0..20) ---
+    ax_base = fig.add_subplot(gs[1, 0])
     steps_b = np.arange(len(baseline["ev_cup"]))
     ax_base.plot(
         steps_b,
         baseline["ev_cup"],
         marker="o",
-        markersize=4,
-        linewidth=2.0,
-        color="#1f77b4",
+        markersize=4.5,
+        linewidth=2.2,
+        color=TBP_BLUE,
         label="cup (ground truth)",
     )
     ax_base.plot(
         steps_b,
         baseline["ev_mug"],
         marker="s",
-        markersize=4,
-        linewidth=2.0,
+        markersize=4.5,
+        linewidth=2.2,
         linestyle="--",
-        color="#ff7f0e",
+        color=TBP_GOLD,
         label="mug (with handle)",
     )
+    ax_base.set_xlim(0, 20)
     ax_base.set_xlabel("Matching Step")
     ax_base.set_ylabel("Max (MLH) Evidence")
     ax_base.set_title(
         f"Baseline (NoopAttentionSystem)\n"
-        f"Result: {baseline['terminal_state']} -> {baseline['mlh']} "
-        f"({baseline['matching_steps']} steps)",
+        f"Cup & mug stay tied across steps 0-20 (MLH={baseline['mlh']})",
         fontsize=10,
+        fontweight="bold",
     )
     ax_base.grid(visible=True, alpha=0.3)
     ax_base.legend(loc="upper left", fontsize=8.5)
 
-    # --- Bottom-Middle: Null-Observation Evidence Curve ---
-    ax_null = fig.add_subplot(2, 3, 5)
+    # --- Bottom-Middle: Null-Observation Evidence Curve (steps 0..20) ---
+    ax_null = fig.add_subplot(gs[1, 1])
     steps_n = np.arange(len(null_obs["ev_cup"]))
     for i, ns in enumerate(null_obs["null_step_indices"]):
         ax_null.axvspan(
             ns - 0.35,
             ns + 0.35,
-            color="#f3e5f5",
-            alpha=0.9,
-            label="Null step" if i == 0 else None,
+            color=TBP_PURPLE,
+            alpha=0.16,
+            label="Null observation step" if i == 0 else None,
         )
     ax_null.plot(
         steps_n,
         null_obs["ev_cup"],
         marker="o",
-        markersize=4,
-        linewidth=2.0,
-        color="#1f77b4",
+        markersize=4.5,
+        linewidth=2.2,
+        color=TBP_BLUE,
         label="cup (ground truth)",
     )
     ax_null.plot(
         steps_n,
         null_obs["ev_mug"],
         marker="s",
-        markersize=4,
-        linewidth=2.0,
+        markersize=4.5,
+        linewidth=2.2,
         linestyle="--",
-        color="#ff7f0e",
+        color=TBP_GOLD,
         label="mug (with handle)",
     )
+    ax_null.set_xlim(0, 20)
     ax_null.set_xlabel("Matching Step")
     ax_null.set_ylabel("Max (MLH) Evidence")
     ax_null.set_title(
         f"With Top-Down Null Observations\n"
-        f"Result: {null_obs['terminal_state']} -> {null_obs['mlh']} "
-        f"({null_obs['matching_steps']} steps)",
+        f"Evidence gap opens at step {null_obs['null_step_indices']} "
+        f"(MLH={null_obs['mlh']})",
         fontsize=10,
+        fontweight="bold",
     )
     ax_null.grid(visible=True, alpha=0.3)
     ax_null.legend(loc="upper left", fontsize=8.5)
 
-    # --- Bottom-Right: Hypothesis Counts Under Null Observations ---
-    ax_cnt = fig.add_subplot(2, 3, 6)
+    # --- Bottom-Right: Hypothesis Counts Under Null Observations (steps 0..20) ---
+    ax_cnt = fig.add_subplot(gs[1, 2])
     for i, ns in enumerate(null_obs["null_step_indices"]):
         ax_cnt.axvspan(
             ns - 0.35,
             ns + 0.35,
-            color="#f3e5f5",
-            alpha=0.9,
-            label="Null step" if i == 0 else None,
+            color=TBP_PURPLE,
+            alpha=0.16,
+            label="Null observation step" if i == 0 else None,
         )
     ax_cnt.plot(
         steps_n,
         null_obs["cnt_cup"],
         marker="o",
-        markersize=4,
-        linewidth=2.0,
-        color="#1f77b4",
+        markersize=4.5,
+        linewidth=2.2,
+        color=TBP_BLUE,
         label="cup hypotheses",
     )
     ax_cnt.plot(
         steps_n,
         null_obs["cnt_mug"],
         marker="s",
-        markersize=4,
-        linewidth=2.0,
+        markersize=4.5,
+        linewidth=2.2,
         linestyle="--",
-        color="#ff7f0e",
+        color=TBP_GOLD,
         label="mug hypotheses",
     )
+    ax_cnt.set_xlim(0, 20)
     ax_cnt.set_xlabel("Matching Step")
     ax_cnt.set_ylabel("Active Hypothesis Count")
-    ax_cnt.set_title("Hypothesis Counts (With Null Observations)", fontsize=10)
+    ax_cnt.set_title(
+        "Hypothesis Counts (With Null Observations)\n"
+        "Handle-predicting mug hypotheses culled at null step",
+        fontsize=10,
+        fontweight="bold",
+    )
     ax_cnt.grid(visible=True, alpha=0.3)
-    ax_cnt.legend(loc="upper right", fontsize=8.5)
+    ax_cnt.legend(loc="lower right", fontsize=8.5)
 
     fig.suptitle(
         "3D MuJoCo Surface Agent: Null Observation Disambiguates "
-        "Cup vs. Mug at Missing Handle",
+        "Uniform-Grey Cup vs. Mug at Missing Handle",
         fontsize=13,
         fontweight="bold",
     )
-    fig.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, bbox_inches="tight")
     plt.close(fig)

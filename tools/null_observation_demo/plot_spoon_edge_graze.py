@@ -226,12 +226,12 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
     ax_img.imshow(combined)
     h, w = vf.shape[:2]
     # Center crosshairs on viewfinder (left) and zoomed patch (right)
-    ax_img.plot(w / 2, h / 2, "+", color="#ff2a6d", markersize=18, markeredgewidth=2.2)
+    ax_img.plot(w / 2, h / 2, "+", color="#f737bd", markersize=18, markeredgewidth=2.2)
     ax_img.plot(
         w + 4 + w / 2,
         h / 2,
         "+",
-        color="#ff2a6d",
+        color="#f737bd",
         markersize=18,
         markeredgewidth=2.2,
     )
@@ -293,7 +293,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         [cam_c[1]],
         s=90,
         marker="^",
-        color="#1f77b4",
+        color="#00a0df",
         label="Jumped camera pose",
         zorder=8,
     )
@@ -301,7 +301,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         [cam_c[0], ray_end_c[0]],
         [cam_c[2], ray_end_c[2]],
         [cam_c[1], ray_end_c[1]],
-        color="#d62728",
+        color="#f737bd",
         linewidth=2.4,
         linestyle="--",
         label="Center gaze ray (misses into void)",
@@ -324,7 +324,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         s=110,
         marker="s",
         facecolors="none",
-        edgecolors="#9467bd",
+        edgecolors="#5d11bf",
         linewidths=2.2,
         label="NullMessage location (center voxel)",
         zorder=9,
@@ -373,7 +373,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
             dl_c[removed, 1],
             s=55,
             marker="X",
-            color="#d62728",
+            color="#f737bd",
             alpha=0.85,
             label=f"Deleted hyps (n={int(removed.sum())}, d <= {mmd_mm:.0f} mm)",
             zorder=6,
@@ -385,7 +385,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
             dl_c[~removed, 1],
             s=55,
             marker="o",
-            color="#2ca02c",
+            color="#008e42",
             edgecolors="black",
             linewidths=0.6,
             label=f"Surviving hyps (n={int((~removed).sum())}, d > {mmd_mm:.0f} mm)",
@@ -398,7 +398,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         [0.0],
         s=160,
         marker="*",
-        color="#ffbf00",
+        color="#ffbe31",
         edgecolors="black",
         linewidths=1.0,
         label=(
@@ -412,7 +412,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         [mlh_c[1]],
         s=110,
         marker="D",
-        color="#ff7f0e",
+        color="#5d11bf",
         edgecolors="black",
         linewidths=0.8,
         label=(
@@ -426,7 +426,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
     sx = mmd_mm * np.outer(np.cos(u_s), np.sin(v_s))
     sy = mmd_mm * np.outer(np.sin(u_s), np.sin(v_s))
     sz = mmd_mm * np.outer(np.ones_like(u_s), np.cos(v_s))
-    ax_m.plot_wireframe(sx, sy, sz, color="#d62728", alpha=0.22, linewidth=0.6)
+    ax_m.plot_wireframe(sx, sy, sz, color="#5d11bf", alpha=0.22, linewidth=0.6)
 
     ax_m.set_xlim(-35, 35)
     ax_m.set_ylim(-35, 35)
@@ -449,7 +449,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         pre_ev[removed],
         s=70,
         marker="X",
-        color="#d62728",
+        color="#f737bd",
         alpha=0.9,
         label=f"Force-deleted on null step (n={int(removed.sum())})",
         zorder=4,
@@ -459,7 +459,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         pre_ev[~removed],
         s=75,
         marker="o",
-        color="#2ca02c",
+        color="#008e42",
         edgecolors="black",
         linewidths=0.7,
         label=f"Survived null step (n={int((~removed).sum())})",
@@ -472,8 +472,8 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         xytext=(pre_errs[mlh_idx] + 24, pre_ev[mlh_idx] + 0.6),
         fontsize=8.5,
         fontweight="bold",
-        color="#b30000",
-        arrowprops={"arrowstyle": "->", "color": "#b30000", "lw": 1.3},
+        color="#5d11bf",
+        arrowprops={"arrowstyle": "->", "color": "#5d11bf", "lw": 1.3},
     )
     ax_sc.annotate(
         f"Exact 0.0° pose (ev={pre_ev[true_idx]:.1f}) DELETED!",
@@ -481,8 +481,8 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         xytext=(pre_errs[true_idx] + 24, pre_ev[true_idx] - 2.6),
         fontsize=8.5,
         fontweight="bold",
-        color="#b30000",
-        arrowprops={"arrowstyle": "->", "color": "#b30000", "lw": 1.3},
+        color="#5d11bf",
+        arrowprops={"arrowstyle": "->", "color": "#5d11bf", "lw": 1.3},
     )
     if np.any(~removed):
         surv_idxs = np.flatnonzero(~removed)
@@ -494,8 +494,8 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
             xytext=(pre_errs[post_mlh_idx] - 68, pre_ev[post_mlh_idx] + 2.2),
             fontsize=8.5,
             fontweight="bold",
-            color="#1b6e1b",
-            arrowprops={"arrowstyle": "->", "color": "#1b6e1b", "lw": 1.3},
+            color="#008e42",
+            arrowprops={"arrowstyle": "->", "color": "#008e42", "lw": 1.3},
         )
 
     ax_sc.set_xlim(-8, 188)

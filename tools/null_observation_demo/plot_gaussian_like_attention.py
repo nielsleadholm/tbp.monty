@@ -29,6 +29,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Patch
 
 from tbp.monty.attention.attention_system import DefaultAttentionSystem
@@ -163,8 +164,8 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         yg,
         zg,
         filled_outer,
-        facecolors="#4c9be826",
-        edgecolors="#2b6cb055",
+        facecolors="#5d11bf26",
+        edgecolors="#5d11bf66",
         linewidth=0.6,
     )
     ax3d.voxels(
@@ -172,8 +173,8 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         yg,
         zg,
         filled_center,
-        facecolors="#ff7f0ecc",
-        edgecolors="#b34700",
+        facecolors="#ffbe31dd",
+        edgecolors="#5d11bf",
         linewidth=1.2,
     )
     ax3d.scatter(
@@ -192,7 +193,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         [hit_rel_mm[2]],
         s=75,
         marker="o",
-        color="#2ca02c",
+        color="#008e42",
         edgecolors="black",
         linewidths=0.7,
         zorder=10,
@@ -204,7 +205,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         [miss_rel_mm[2]],
         s=85,
         marker="X",
-        color="#d62728",
+        color="#f737bd",
         zorder=10,
         label="Outside cube (MISS)",
     )
@@ -214,6 +215,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
     ax3d.set_xlim(-10.0, 14.0)
     ax3d.set_ylim(-10.0, 10.0)
     ax3d.set_zlim(-10.0, 10.0)
+    ax3d.set_box_aspect((24.0, 20.0, 20.0))
     ax3d.set_title(
         "3D Top-Down Attention Cube\n"
         "15x15x15 mm (26 neighbors @ 0.5) + 5x5x5 mm center @ 1.0",
@@ -221,10 +223,10 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
     )
     ax3d.view_init(elev=22, azim=-52)
     cube_handles = [
-        Patch(facecolor="#ff7f0ecc", edgecolor="#b34700", label="Center voxel (w=1.0)"),
+        Patch(facecolor="#ffbe31dd", edgecolor="#5d11bf", label="Center voxel (w=1.0)"),
         Patch(
-            facecolor="#4c9be844",
-            edgecolor="#2b6cb0",
+            facecolor="#5d11bf33",
+            edgecolor="#5d11bf",
             label="26 neighbors (w=0.5)",
         ),
     ]
@@ -237,13 +239,16 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
 
     # --- Panel 2: 2D XY mid-plane slice (z = center voxel) ---
     ax2d = fig.add_subplot(1, 3, 2)
+    tbp_cmap = LinearSegmentedColormap.from_list(
+        "tbp_attn", ["#ffffff", "#00a0df", "#5d11bf", "#ffbe31"]
+    )
     im = ax2d.imshow(
         slice_weights,
         origin="lower",
         extent=(-7.5, 7.5, -7.5, 7.5),
-        cmap="YlOrRd",
+        cmap=tbp_cmap,
         vmin=0.0,
-        vmax=1.15,
+        vmax=1.0,
     )
     for edge in edges_1d:
         ax2d.axvline(edge, color="#333333", linewidth=1.0)
@@ -260,7 +265,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
                 va="center",
                 fontsize=8.5,
                 fontweight="bold" if np.isclose(w, 1.0) else "normal",
-                color="#111111",
+                color="#111111" if np.isclose(w, 1.0) else "#ffffff",
             )
 
     ax2d.scatter(
@@ -278,8 +283,8 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         s=120,
         marker="s",
         facecolors="none",
-        edgecolors="#6a0dad",
-        linewidths=2.2,
+        edgecolors="#5d11bf",
+        linewidths=2.4,
         zorder=7,
         label="NullMessage location (max-w center)",
     )
@@ -288,7 +293,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         [hit_rel_mm[1]],
         s=85,
         marker="o",
-        color="#2ca02c",
+        color="#008e42",
         edgecolors="black",
         zorder=6,
         label=f"Hit in neighbor ({np.linalg.norm(hit_loc - goal_loc)*1000:.1f} mm)",
@@ -298,7 +303,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         [miss_rel_mm[1]],
         s=95,
         marker="X",
-        color="#d62728",
+        color="#f737bd",
         zorder=6,
         label="Miss outside cube",
     )
@@ -306,7 +311,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         "",
         xy=(null_rel_mm[0], null_rel_mm[1]),
         xytext=(miss_rel_mm[0], miss_rel_mm[1]),
-        arrowprops={"arrowstyle": "->", "color": "#6a0dad", "lw": 1.8, "ls": "--"},
+        arrowprops={"arrowstyle": "->", "color": "#5d11bf", "lw": 1.8, "ls": "--"},
         zorder=5,
     )
     ax2d.set_xlim(-9.5, 14.5)
@@ -331,7 +336,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         "Corner neighbors\n(8 voxels)",
     ]
     bar_weights = [1.0, 0.5, 0.5, 0.5]
-    bar_colors = ["#ff7f0e", "#4c9be8", "#6baed6", "#9ecae1"]
+    bar_colors = ["#ffbe31", "#5d11bf", "#00a0df", "#008e42"]
     bars = ax_bar.bar(categories, bar_weights, color=bar_colors, edgecolor="#333333")
     for bar, w, cnt in zip(bars, bar_weights, [1, 6, 12, 8], strict=True):
         ax_bar.text(

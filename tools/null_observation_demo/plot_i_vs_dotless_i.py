@@ -288,7 +288,7 @@ def plot_results(data: dict, output_path: Path) -> None:
     # Panel 1: 3D model nodes + displaced hypotheses on the null step
     ax3d = fig.add_subplot(1, 3, 1, projection="3d")
     offsets = {DOTLESS_I: -0.6, "i": 0.6}
-    model_colors = {DOTLESS_I: "#1f77b4", "i": "#ff7f0e"}
+    model_colors = {DOTLESS_I: "#00a0df", "i": "#ffbe31"}
 
     for label, x_off in offsets.items():
         pts = data["models"][label]
@@ -314,7 +314,7 @@ def plot_results(data: dict, output_path: Path) -> None:
                 surv[:, 2],
                 s=45,
                 marker="o",
-                color="#2ca02c",
+                color="#008e42",
                 alpha=0.8,
                 label="Clamped hyp" if label == DOTLESS_I else None,
             )
@@ -325,8 +325,8 @@ def plot_results(data: dict, output_path: Path) -> None:
                 rem[:, 2],
                 s=90,
                 marker="X",
-                color="#d62728",
-                label="Removed hyp (predicted surface)",
+                color="#f737bd",
+                label="Culled hyp (predicted surface)",
                 zorder=5,
             )
 
@@ -339,7 +339,7 @@ def plot_results(data: dict, output_path: Path) -> None:
             s=180,
             marker="s",
             facecolors="none",
-            edgecolors="#9467bd",
+            edgecolors="#5d11bf",
             linewidths=2.0,
             label="Attended top-down voxel" if label == DOTLESS_I else None,
         )
@@ -359,14 +359,14 @@ def plot_results(data: dict, output_path: Path) -> None:
     # Panel 2: Max (MLH) evidence over steps
     ax_ev = fig.add_subplot(1, 3, 2)
     ax_ev.axvspan(
-        null_idx - 0.35, null_idx + 0.35, color="#f3e5f5", alpha=0.9, label="Null step"
+        null_idx - 0.35, null_idx + 0.35, color="#5d11bf", alpha=0.16, label="Null step"
     )
     ax_ev.plot(
         steps,
         data["max_evidence"][DOTLESS_I],
         marker="o",
         linewidth=2.2,
-        color="#1f77b4",
+        color="#00a0df",
         label=f"{DOTLESS_I} (dotless -- ground truth)",
     )
     ax_ev.plot(
@@ -375,7 +375,7 @@ def plot_results(data: dict, output_path: Path) -> None:
         marker="s",
         linewidth=2.2,
         linestyle="--",
-        color="#ff7f0e",
+        color="#ffbe31",
         label="i (with dot)",
     )
     ax_ev.set_xticks(steps)
@@ -388,14 +388,14 @@ def plot_results(data: dict, output_path: Path) -> None:
     # Panel 3: Hypothesis count over steps
     ax_cnt = fig.add_subplot(1, 3, 3)
     ax_cnt.axvspan(
-        null_idx - 0.35, null_idx + 0.35, color="#f3e5f5", alpha=0.9, label="Null step"
+        null_idx - 0.35, null_idx + 0.35, color="#5d11bf", alpha=0.16, label="Null step"
     )
     ax_cnt.plot(
         steps,
         data["hyp_counts"][DOTLESS_I],
         marker="o",
         linewidth=2.2,
-        color="#1f77b4",
+        color="#00a0df",
         label=f"{DOTLESS_I} hypotheses",
     )
     ax_cnt.plot(
@@ -404,7 +404,7 @@ def plot_results(data: dict, output_path: Path) -> None:
         marker="s",
         linewidth=2.2,
         linestyle="--",
-        color="#ff7f0e",
+        color="#ffbe31",
         label="i hypotheses",
     )
     ax_cnt.set_xticks(steps)

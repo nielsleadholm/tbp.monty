@@ -243,14 +243,14 @@ def plot_depth_clip_jump(
 
     h, w = snap["vf_rgb"].shape[:2]
     ax_vf.imshow(snap["vf_rgb"])
-    ax_vf.plot(w / 2, h / 2, "+", color="#ff2a6d", markersize=14, markeredgewidth=2.0)
+    ax_vf.plot(w / 2, h / 2, "+", color="#f737bd", markersize=14, markeredgewidth=2.0)
     ax_vf.set_title(
         f"view_finder RGB\n(center depth = {snap['vf_depth_mm']:.1f} mm)", fontsize=9
     )
     ax_vf.axis("off")
 
     ax_prgb.imshow(snap["patch_rgb"])
-    ax_prgb.plot(w / 2, h / 2, "+", color="#ff2a6d", markersize=14, markeredgewidth=2.0)
+    ax_prgb.plot(w / 2, h / 2, "+", color="#f737bd", markersize=14, markeredgewidth=2.0)
     ax_prgb.set_title(
         "patch RGB (zoom=10x)\n"
         f"(surface at {snap['actual_patch_to_surface_mm']:.1f} mm)",
@@ -259,7 +259,7 @@ def plot_depth_clip_jump(
     ax_prgb.axis("off")
 
     im_d = ax_pd.imshow(snap["patch_depth_mm"], cmap="magma", vmin=20.0, vmax=55.0)
-    ax_pd.plot(w / 2, h / 2, "+", color="#00f5d4", markersize=14, markeredgewidth=2.0)
+    ax_pd.plot(w / 2, h / 2, "+", color="#00a0df", markersize=14, markeredgewidth=2.0)
     ax_pd.set_title(
         f"patch Depth (clipped at {snap['clip_mm']:.0f} mm)\n"
         "(center pixel clipped -> on_object=False)",
@@ -296,20 +296,20 @@ def plot_depth_clip_jump(
     ax_ray.axvspan(
         0.0,
         snap["clip_mm"],
-        color="#e6f4ea",
-        alpha=0.75,
+        color="#008e42",
+        alpha=0.10,
         label="Patch depth reach (0-50 mm)",
     )
     ax_ray.axvspan(
         snap["clip_mm"],
         95.0,
-        color="#fce8e6",
-        alpha=0.75,
+        color="#f737bd",
+        alpha=0.10,
         label="Clipped blind zone (>50 mm -> on_object=False)",
     )
     ax_ray.axvline(
         snap["clip_mm"],
-        color="#d93025",
+        color="#f737bd",
         linewidth=2.4,
         linestyle="--",
         label="Hard depth clip_value = 50.0 mm",
@@ -321,8 +321,8 @@ def plot_depth_clip_jump(
         depth_along_ray[slice_mask],
         lat_up[slice_mask],
         s=14,
-        color="#1a73e8",
-        alpha=0.75,
+        color="#00a0df",
+        alpha=0.8,
         label="Actual sugar_box surface (from view_finder)",
         zorder=6,
     )
@@ -341,9 +341,9 @@ def plot_depth_clip_jump(
             (null_d - 7.5, null_u - 7.5),
             15.0,
             15.0,
-            facecolor="#9467bd",
+            facecolor="#5d11bf",
             alpha=0.22,
-            edgecolor="#6a0dad",
+            edgecolor="#5d11bf",
             linewidth=1.5,
             label="15x15 mm top-down attention cube",
             zorder=4,
@@ -354,9 +354,9 @@ def plot_depth_clip_jump(
             (null_d - 2.5, null_u - 2.5),
             5.0,
             5.0,
-            facecolor="#ff7f0e",
-            alpha=0.55,
-            edgecolor="#b34700",
+            facecolor="#ffbe31",
+            alpha=0.75,
+            edgecolor="#5d11bf",
             linewidth=1.2,
             label="5x5 mm center voxel (NullMessage)",
             zorder=5,
@@ -378,7 +378,7 @@ def plot_depth_clip_jump(
         [0.0],
         s=140,
         marker=">",
-        color="#0d652d",
+        color="#008e42",
         zorder=9,
         label="patch sensor (0 mm)",
     )
@@ -395,18 +395,18 @@ def plot_depth_clip_jump(
     # Draw patch 10x FOV cone (half-angle = atan(0.1) = 5.71 deg) up to 50 mm
     fov_half = 0.1
     ax_ray.plot(
-        [0.0, 50.0], [0.0, 50.0 * fov_half], color="#0d652d", lw=1.2, ls=":"
+        [0.0, 50.0], [0.0, 50.0 * fov_half], color="#008e42", lw=1.2, ls=":"
     )
     ax_ray.plot(
-        [0.0, 50.0], [0.0, -50.0 * fov_half], color="#0d652d", lw=1.2, ls=":"
+        [0.0, 50.0], [0.0, -50.0 * fov_half], color="#008e42", lw=1.2, ls=":"
     )
     # Center gaze ray to actual surface
     surf_d = snap["actual_patch_to_surface_mm"]
-    ax_ray.plot([0.0, 50.0], [0.0, 0.0], color="#0d652d", lw=2.2, zorder=7)
+    ax_ray.plot([0.0, 50.0], [0.0, 0.0], color="#008e42", lw=2.2, zorder=7)
     ax_ray.plot(
-        [50.0, surf_d], [0.0, 0.0], color="#d93025", lw=2.5, ls="--", zorder=7
+        [50.0, surf_d], [0.0, 0.0], color="#f737bd", lw=2.5, ls="--", zorder=7
     )
-    ax_ray.scatter([surf_d], [0.0], s=80, color="#d93025", zorder=9)
+    ax_ray.scatter([surf_d], [0.0], s=80, color="#f737bd", zorder=9)
 
     # Callout annotations showing exact millimeter budget!
     ax_ray.annotate(
@@ -542,18 +542,18 @@ def plot_depth_clip_jump(
         s for s, flag in zip(nc["step"], nc["is_null"], strict=True) if flag > 0.5
     ]
     for i, ns in enumerate(null_steps):
-        color = "#ffcccc" if i == 0 else "#f3e5f5"
+        color = "#f737bd" if i == 0 else "#5d11bf"
         lbl = (
             "Step 11 depth-clip false null"
             if i == 0
             else ("Later void nulls (flipped MLH)" if i == 1 else None)
         )
-        ax_ev.axvspan(ns - 0.5, ns + 0.5, color=color, alpha=0.85, label=lbl)
+        ax_ev.axvspan(ns - 0.5, ns + 0.5, color=color, alpha=0.18, label=lbl)
 
     ax_ev.plot(
         bc["step"],
         bc["good_ev"],
-        color="#1a73e8",
+        color="#00a0df",
         lw=2.0,
         ls=":",
         alpha=0.85,
@@ -563,7 +563,7 @@ def plot_depth_clip_jump(
     ax_ev.plot(
         nc["step"],
         nc["good_ev"],
-        color="#1a73e8",
+        color="#00a0df",
         lw=2.4,
         marker="o",
         markersize=3,
@@ -572,7 +572,7 @@ def plot_depth_clip_jump(
     ax_ev.plot(
         nc["step"],
         nc["flip_ev"],
-        color="#ff7f0e",
+        color="#ffbe31",
         lw=2.4,
         ls="--",
         marker="s",
