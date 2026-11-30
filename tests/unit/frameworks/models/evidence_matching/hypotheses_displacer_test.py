@@ -490,6 +490,15 @@ class PredictsSurfaceTest(TestCase):
         nearness = displacer.surface_nearness(hyps, "obj0", "patch")
         np.testing.assert_allclose(nearness, np.array([1.0, 0.75, 0.5, 0.0, 0.0]))
 
+        # Custom max_distance (e.g. attention voxel half-size 2.5 mm) overrides
+        # max_match_distance (10 mm).
+        strict_nearness = displacer.surface_nearness(
+            hyps, "obj0", "patch", max_distance=0.0025
+        )
+        np.testing.assert_allclose(
+            strict_nearness, np.array([1.0, 0.0, 0.0, 0.0, 0.0])
+        )
+
         empty_nearness = displacer.surface_nearness(Hypotheses.empty(), "obj0", "patch")
         self.assertEqual(empty_nearness.shape, (0,))
         self.assertEqual(empty_nearness.dtype, np.float64)

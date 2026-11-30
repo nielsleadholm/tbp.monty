@@ -1070,7 +1070,7 @@ class BurstSamplingNullObservationTest(TestCase):
         *,
         include_telemetry: bool = False,
         deletion_trigger_slope: float = 0.5,
-        null_observation_penalty: float = 15.0,
+        null_observation_penalty: float = 5.0,
     ) -> tuple[BurstSamplingHypothesesUpdater, Mock]:
         mock_graph_memory = Mock()
         mock_graph_memory.get_input_channels_in_graph = Mock(return_value=["patch"])
@@ -1193,14 +1193,19 @@ class BurstSamplingNullObservationTest(TestCase):
             return_value=np.array([0.0, 0.5])
         )
 
-        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+        updated, telemetry = updater.process_null_observation(
+            hyps, "obj0", "patch", max_distance=0.0025
+        )
 
         assert updated is not None
         assert telemetry is not None
         self.assertEqual(updated.count, 2)
-        np.testing.assert_allclose(updated.evidence, np.array([10.0, 2.0 - 7.5]))
+        np.testing.assert_allclose(updated.evidence, np.array([10.0, 2.0 - 2.5]))
         self.assertAlmostEqual(telemetry["mlh_prediction_error"], 0.0)
         np.testing.assert_array_equal(telemetry["null_penalized_ids"], np.array([1]))
+        updater._hypotheses_displacer.surface_nearness.assert_called_once_with(
+            ANY, "obj0", "patch", max_distance=0.0025
+        )
 
     def test_unavailable_channel_returns_none(self) -> None:
         updater, mock_gm = self._make_updater()

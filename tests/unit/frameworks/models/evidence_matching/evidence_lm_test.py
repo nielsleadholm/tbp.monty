@@ -1258,3 +1258,24 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         self.assertLess(
             float(np.max(lm2._hypotheses["new_object1"].evidence)), max_before_1
         )
+
+    def test_null_observation_uses_attention_voxel_half_size_as_cutoff(self) -> None:
+        # With voxel_size=0.1 (half-size 0.05 < max_match_distance=0.25), a null
+        # offset by 0.1 from the dot node is within max_match_distance (0.25) but
+        # outside voxel_size / 2 (0.05) -> 0 penalty!
+        lm = self._build_i_vs_dotless_i_lm()
+        for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
+            lm.add_lm_processing_to_buffer_stats(lm_processed=True)
+            lm.matching_step(self.ctx, [obs])
+
+        ev_i_before = lm._hypotheses["new_object1"].evidence.copy()
+        null_offset_msg = NullMessage(
+            location=np.array([0.1, 4.5, 0.0]),
+            sender_id="patch",
+            info={"voxel_size": 0.1},
+        )
+        lm.add_lm_processing_to_buffer_stats(lm_processed=True)
+        lm.matching_step(self.ctx, [null_offset_msg])
+        np.testing.assert_array_equal(
+            lm._hypotheses["new_object1"].evidence, ev_i_before
+        )

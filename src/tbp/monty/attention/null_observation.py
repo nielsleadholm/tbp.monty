@@ -115,6 +115,7 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
                 info={
                     "voxel": target,
                     "weight": weight,
+                    "voxel_size": voxel_grid.voxel_size,
                     "source": "attention",
                 },
             )

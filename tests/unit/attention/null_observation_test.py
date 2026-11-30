@@ -136,6 +136,7 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
             nptest.assert_allclose(msg.location, expected_center)
             self.assertEqual(msg.info["voxel"], (2, 3, 4))
             self.assertAlmostEqual(msg.info["weight"], 0.9)
+            self.assertAlmostEqual(msg.info["voxel_size"], 0.01)
             self.assertEqual(msg.info["source"], "attention")
 
         # Top-down tags are consumed after evaluation.

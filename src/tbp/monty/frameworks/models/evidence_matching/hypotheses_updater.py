@@ -103,20 +103,23 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
         hypotheses: Hypotheses,
         graph_id: str,
         input_channel: str,
+        max_distance: float | None = None,
     ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
         """Apply the null-observation rule to already-displaced hypotheses.
 
         Hypotheses with a stored node of ``input_channel`` within
-        ``max_match_distance`` of their location lose evidence linearly
-        proportional to their nearness to the stored node (full penalty at
-        distance 0, zero penalty at ``max_match_distance``). All other
-        hypotheses are returned unchanged (evidence clamped). Returns
+        ``max_distance`` (or ``max_match_distance`` if ``None``) of their
+        location lose evidence linearly proportional to their nearness to the
+        stored node (full penalty at distance 0, zero penalty at the cutoff).
+        All other hypotheses are returned unchanged (evidence clamped). Returns
         ``(None, {})`` if ``input_channel`` is not stored in the graph.
 
         Args:
             hypotheses: Already-displaced hypothesis space for the graph.
             graph_id: ID of the graph being updated.
             input_channel: Sensor channel for the null observation.
+            max_distance: Optional upper distance cutoff (e.g. half the
+                attention voxel size). Defaults to ``max_match_distance``.
 
         Returns:
             Updated hypothesis space (or None if channel unavailable) and telemetry.
@@ -245,6 +248,7 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
         hypotheses: Hypotheses,
         graph_id: str,  # noqa: ARG002
         input_channel: str,  # noqa: ARG002
+        max_distance: float | None = None,  # noqa: ARG002
     ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
         """Warn once per episode and return displaced hypotheses unchanged.
 

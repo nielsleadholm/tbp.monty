@@ -141,7 +141,7 @@ class BurstSamplingHypothesesUpdater:
         past_weight: float = 1,
         present_weight: float = 1,
         umbilical_num_poses: int = 8,
-        null_observation_penalty: float = 15.0,
+        null_observation_penalty: float = 5.0,
     ):
         """Initializes the BurstSamplingHypothesesUpdater.
 
@@ -203,9 +203,9 @@ class BurstSamplingHypothesesUpdater:
                 umbilical points (i.e., points where PC directions are undefined).
             null_observation_penalty: Maximum evidence subtracted from a hypothesis
                 on a null observation when its nearest stored node is at distance 0.
-                The penalty scales linearly down to 0 at ``max_match_distance``.
-                Defaults to 15.0 (sufficient to drive even a max-slope hypothesis
-                below ``deletion_trigger_slope`` on the next step).
+                The penalty scales linearly down to 0 at ``max_distance`` (typically
+                half the attention voxel size, or ``max_match_distance`` if unset).
+                Defaults to 5.0.
 
         Raises:
             ValueError: If ``sampling_multiplier`` or ``null_observation_penalty``
@@ -428,6 +428,7 @@ class BurstSamplingHypothesesUpdater:
         hypotheses: Hypotheses,
         graph_id: str,
         input_channel: str,
+        max_distance: float | None = None,
     ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
         """Apply the null-observation rule to already-displaced hypotheses.
 
@@ -435,14 +436,15 @@ class BurstSamplingHypothesesUpdater:
         penalizes each retained hypothesis's evidence linearly by its nearness to
         the nearest stored node of ``input_channel`` (full
         ``null_observation_penalty`` at distance 0, 0 at or beyond
-        ``max_match_distance``), and pushes the updated evidence into the slope
-        tracker so heavily penalized hypotheses are deleted by burst sampling on
-        the next step.
+        ``max_distance`` — defaulting to ``max_match_distance``), and pushes the
+        updated evidence into the slope tracker.
 
         Args:
             hypotheses: Already-displaced hypothesis space for ``graph_id``.
             graph_id: Identifier of the graph being updated.
             input_channel: Sensor channel for the null observation.
+            max_distance: Optional upper distance cutoff (e.g. half the
+                attention voxel size). Defaults to ``self.max_match_distance``.
 
         Returns:
             Tuple of updated hypotheses (or None if ``input_channel`` is not stored
@@ -497,7 +499,7 @@ class BurstSamplingHypothesesUpdater:
 
         if retained.count > 0:
             nearness = self._hypotheses_displacer.surface_nearness(
-                retained, graph_id, input_channel
+                retained, graph_id, input_channel, max_distance=max_distance
             )
             penalties = nearness * self.null_observation_penalty
             updated_evidence = retained.evidence - penalties
