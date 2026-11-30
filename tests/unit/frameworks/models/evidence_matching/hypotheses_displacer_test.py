@@ -467,3 +467,29 @@ class PredictsSurfaceTest(TestCase):
         np.testing.assert_array_equal(
             displacer.predicts_surface(hyps, "obj0", "channel_b"), np.array([False])
         )
+
+    def test_surface_nearness_linear_profile_and_empty(self) -> None:
+        displacer = self._make_displacer(
+            {"patch": np.array([[0.0, 0.0, 0.0]])},
+            max_match_distance=0.01,
+        )
+        hyps = Hypotheses(
+            evidence=np.ones(5),
+            locations=np.array(
+                [
+                    [0.0, 0.0, 0.0],  # d = 0.000 -> nearness 1.0
+                    [0.0025, 0.0, 0.0],  # d = 0.0025 -> nearness 0.75
+                    [0.005, 0.0, 0.0],  # d = 0.005 -> nearness 0.5
+                    [0.01, 0.0, 0.0],  # d = max_match_distance -> nearness 0.0
+                    [0.05, 0.0, 0.0],  # d > max_match_distance -> nearness 0.0
+                ]
+            ),
+            poses=np.tile(np.eye(3), (5, 1, 1)),
+            possible=np.zeros(5, dtype=bool),
+        )
+        nearness = displacer.surface_nearness(hyps, "obj0", "patch")
+        np.testing.assert_allclose(nearness, np.array([1.0, 0.75, 0.5, 0.0, 0.0]))
+
+        empty_nearness = displacer.surface_nearness(Hypotheses.empty(), "obj0", "patch")
+        self.assertEqual(empty_nearness.shape, (0,))
+        self.assertEqual(empty_nearness.dtype, np.float64)

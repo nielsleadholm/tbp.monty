@@ -107,10 +107,11 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
         """Apply the null-observation rule to already-displaced hypotheses.
 
         Hypotheses with a stored node of ``input_channel`` within
-        ``max_match_distance`` of their location predicted a surface that was not
-        observed and are removed. All other hypotheses are returned unchanged
-        (evidence clamped). Returns ``(None, {})`` if ``input_channel`` is not
-        stored in the graph.
+        ``max_match_distance`` of their location lose evidence linearly
+        proportional to their nearness to the stored node (full penalty at
+        distance 0, zero penalty at ``max_match_distance``). All other
+        hypotheses are returned unchanged (evidence clamped). Returns
+        ``(None, {})`` if ``input_channel`` is not stored in the graph.
 
         Args:
             hypotheses: Already-displaced hypothesis space for the graph.

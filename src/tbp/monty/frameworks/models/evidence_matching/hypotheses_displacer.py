@@ -111,6 +111,25 @@ class HypothesesDisplacer(Protocol):
         """
         ...
 
+    def surface_nearness(
+        self,
+        hypotheses: Hypotheses,
+        graph_id: str,
+        input_channel: str,
+    ) -> npt.NDArray[np.float64]:
+        """Return linear nearness in [0, 1] to the nearest stored node.
+
+        Args:
+            hypotheses: Already-displaced hypotheses for ``graph_id``.
+            graph_id: Identifier of the graph being queried.
+            input_channel: Sensor channel to query in the graph.
+
+        Returns:
+            Float array of shape (H,) in [0, 1]: 1.0 at distance 0, 0.0 at or
+            beyond ``max_match_distance``, linear in between.
+        """
+        ...
+
 
 class DefaultHypothesesDisplacer:
     def __init__(
@@ -278,6 +297,42 @@ class DefaultHypothesesDisplacer:
         return (
             np.asarray(dists, dtype=np.float64).reshape(-1) <= self.max_match_distance
         )
+
+    def surface_nearness(
+        self,
+        hypotheses: Hypotheses,
+        graph_id: str,
+        input_channel: str,
+    ) -> npt.NDArray[np.float64]:
+        """Return linear nearness in [0, 1] to the nearest stored node.
+
+        Uses Euclidean nearest-neighbor distance against the stored nodes of
+        ``input_channel`` in ``graph_id``. Returns ``1.0`` at distance ``0``,
+        ``0.0`` at or beyond ``self.max_match_distance``, and varies linearly
+        in between.
+
+        Args:
+            hypotheses: Already-displaced hypotheses for ``graph_id``.
+            graph_id: Identifier of the graph being queried.
+            input_channel: Sensor channel to query in the graph.
+
+        Returns:
+            Float array of shape (H,) with values in [0.0, 1.0].
+        """
+        if hypotheses.count == 0:
+            return np.empty(0, dtype=np.float64)
+        graph = self.graph_memory.get_graph(graph_id, input_channel)
+        dists = np.asarray(
+            graph.find_nearest_neighbors(
+                hypotheses.locations,
+                num_neighbors=1,
+                return_distance=True,
+            ),
+            dtype=np.float64,
+        ).reshape(-1)
+        if self.max_match_distance <= 0:
+            return (dists == 0.0).astype(np.float64)
+        return np.clip(self._get_node_distance_weights(dists), 0.0, 1.0)
 
     def _calculate_evidence_for_new_locations(
         self,

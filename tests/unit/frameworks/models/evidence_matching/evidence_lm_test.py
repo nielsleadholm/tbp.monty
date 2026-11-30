@@ -1149,21 +1149,22 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
             places=6,
         )
 
-        # Compute how many displaced 'i' hypotheses will predict the dot at (0, 4.5, 0).
+        # Compute expected nearness-based penalties for displaced 'i' hypotheses.
         null_loc = np.array([0.0, 4.5, 0.0])
         disp = null_loc - lm.buffer.last_location
         displaced_i = lm.hypotheses_updater.displace_hypotheses(
             lm._hypotheses["new_object1"], disp, "new_object1"
         )
-        expected_removed_i = int(
-            np.sum(
-                lm.hypotheses_updater._hypotheses_displacer.predicts_surface(
-                    displaced_i, "new_object1", "patch"
-                )
+        expected_nearness_i = (
+            lm.hypotheses_updater._hypotheses_displacer.surface_nearness(
+                displaced_i, "new_object1", "patch"
             )
         )
-        self.assertGreater(expected_removed_i, 0)
-        count_i_before = lm._hypotheses["new_object1"].count
+        self.assertGreater(int(np.sum(expected_nearness_i > 0)), 0)
+        expected_ev_i_after = (
+            ev_dotted_before
+            - expected_nearness_i * lm.hypotheses_updater.null_observation_penalty
+        )
         count_dotless_before = lm._hypotheses["new_object0"].count
 
         # Feed NullMessage at the dot location.
@@ -1171,10 +1172,9 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         lm.add_lm_processing_to_buffer_stats(lm_processed=True)
         lm.matching_step(self.ctx, [null_msg])
 
-        # 'i' hypotheses predicting the dot were removed.
-        self.assertEqual(
-            lm._hypotheses["new_object1"].count,
-            count_i_before - expected_removed_i,
+        # 'i' hypotheses predicting the dot lost evidence linearly by nearness.
+        np.testing.assert_allclose(
+            lm._hypotheses["new_object1"].evidence, expected_ev_i_after
         )
         # All dotless-i hypotheses survived with unchanged evidence.
         self.assertEqual(lm._hypotheses["new_object0"].count, count_dotless_before)
@@ -1237,7 +1237,7 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
             )
 
         # Control 2: null on the stem itself (0, 2, 0) -> aligned hypotheses of
-        # BOTH dotless-i and 'i' are removed.
+        # BOTH dotless-i and 'i' lose evidence.
         lm2 = self._build_i_vs_dotless_i_lm()
         for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
             lm2.add_lm_processing_to_buffer_stats(lm_processed=True)
@@ -1245,17 +1245,13 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
 
         max_before_0 = float(np.max(lm2._hypotheses["new_object0"].evidence))
         max_before_1 = float(np.max(lm2._hypotheses["new_object1"].evidence))
-        count_before_0 = lm2._hypotheses["new_object0"].count
-        count_before_1 = lm2._hypotheses["new_object1"].count
 
         lm2.add_lm_processing_to_buffer_stats(lm_processed=True)
         lm2.matching_step(
             self.ctx,
             [NullMessage(location=np.array([0.0, 2.0, 0.0]), sender_id="patch")],
         )
-        self.assertLess(lm2._hypotheses["new_object0"].count, count_before_0)
-        self.assertLess(lm2._hypotheses["new_object1"].count, count_before_1)
-        # The aligned MLH of both objects predicted the stem node and was removed.
+        # The aligned MLH of both objects predicted the stem node and dropped sharply.
         self.assertLess(
             float(np.max(lm2._hypotheses["new_object0"].evidence)), max_before_0
         )

@@ -406,11 +406,12 @@ class EvidenceGraphLM(GraphLM):
     ) -> None:
         """Process a null observation (missed top-down attention expectation).
 
-        Displaces existing hypotheses to the attended null location and removes
-        those predicting a surface within ``max_match_distance``, leaving all
-        other hypotheses clamped. Appends the null location to the buffer with
-        ``on_object=False`` and no features so path integration stays consistent
-        without ever learning null locations into graphs.
+        Displaces existing hypotheses to the attended null location and penalizes
+        those within ``max_match_distance`` linearly by their nearness to a stored
+        surface node, leaving all other hypotheses clamped. Appends the null
+        location to the buffer with ``on_object=False`` and no features so path
+        integration stays consistent without ever learning null locations into
+        graphs.
         """
         self._last_step_was_null = True
         first_movement_detected = self._agent_moved_since_reset()
