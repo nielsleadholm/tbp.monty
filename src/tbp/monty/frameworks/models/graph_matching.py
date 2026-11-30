@@ -591,9 +591,9 @@ class GraphLM(LearningModule):
         return self._goals
 
     def propose_region(self) -> AttentionRegion:
-        """Returns attention region that ensures proposed goals can be attended to."""
+        """Returns a Gaussian-like top-down attention region around proposed goals."""
         if self._goals:
-            return AttentionRegion.uniform(
+            return AttentionRegion.gaussian_like(
                 locations=np.array([goal.location for goal in self._goals]),
                 weight=AttentionRegion.MAX_WEIGHT,
                 top_down=True,

@@ -348,3 +348,56 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         self.assertFalse(out2[0].is_null())
         self.assertFalse(out2[0].process_features_in_lm)
         self.assertEqual(telemetry.state_dict()["percept_filtering"], [["patch"]])
+
+    def test_gaussian_like_region_hits_neighbor_and_null_uses_center_voxel(
+        self,
+    ) -> None:
+        def make_msg(loc: list[float], *, on_object: bool = True) -> Message:
+            return Message(
+                location=np.array(loc, dtype=np.float64),
+                morphological_features={
+                    "pose_vectors": SurfacePoseVectors(np.eye(3)),
+                    "pose_fully_defined": True,
+                    "on_object": float(on_object),
+                },
+                non_morphological_features={},
+                confidence=1.0,
+                pass_message=True,
+                sender_id="patch",
+                sender_type="SM",
+                process_features_in_lm=on_object,
+            )
+
+        system = DefaultAttentionSystem(
+            voxel_size=0.005,
+            null_observation_policy=TopDownNullObservationPolicy(),
+        )
+        goal_loc = np.array([[0.012, 0.022, 0.032]])  # center voxel (2, 4, 6)
+        region = AttentionRegion.gaussian_like(
+            goal_loc, weight=AttentionRegion.MAX_WEIGHT, spacing=0.005, top_down=True
+        )
+        system.step([], [region])
+
+        td = system._grid.top_down_voxels()
+        self.assertEqual(len(td), 27)
+        self.assertEqual(float(td.loc[(2, 4, 6), "weight"]), 1.0)
+        self.assertEqual(int((td["weight"] == 0.5).sum()), 26)
+
+        # Case 1: percept lands in a corner neighbor voxel (3, 5, 7) -> HIT!
+        hit_out = system.attend([make_msg([0.017, 0.027, 0.037])])
+        self.assertEqual(len(hit_out), 1)
+        self.assertFalse(hit_out[0].is_null())
+        # All 27 top-down flags were consumed.
+        self.assertTrue(system._grid.top_down_voxels().empty)
+
+        # Case 2: re-propose and miss -> NullMessage located at center voxel (2, 4, 6)!
+        system.step([], [region])
+        miss_out = system.attend([make_msg([0.2, 0.2, 0.2])])
+        self.assertEqual(len(miss_out), 1)
+        self.assertIsInstance(miss_out[0], NullMessage)
+        np.testing.assert_allclose(
+            miss_out[0].location, np.array([0.0125, 0.0225, 0.0325])
+        )
+        self.assertEqual(miss_out[0].info["voxel"], (2, 4, 6))
+        self.assertAlmostEqual(miss_out[0].info["weight"], 1.0)
+        self.assertTrue(system._grid.top_down_voxels().empty)

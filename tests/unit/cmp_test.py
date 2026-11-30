@@ -18,6 +18,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
+from tbp.monty.attention.voxel_grid import voxelize_points
 from tbp.monty.cmp import (
     AttentionRegion,
     Goal,
@@ -355,6 +356,44 @@ class AttentionRegionTest(unittest.TestCase):
                 locations=locations,
                 weights=weights,
                 top_down=np.array([True]),
+            )
+
+    def test_gaussian_like_builds_27_point_cube_with_half_weight_neighbors(
+        self,
+    ) -> None:
+        center = np.array([[0.012, -0.14, 0.005]])
+        region = AttentionRegion.gaussian_like(
+            locations=center, weight=1.0, spacing=0.005, top_down=True
+        )
+        self.assertEqual(len(region), 27)
+        np.testing.assert_array_equal(region.locations[0], center[0])
+        self.assertEqual(region.weights[0], 1.0)
+        np.testing.assert_array_equal(region.weights[1:], np.full(26, 0.5))
+        np.testing.assert_array_equal(region.top_down, np.ones(27, dtype=bool))
+
+        # Voxelizing at voxel_size == spacing produces the exact 3x3x3 voxel cube
+        # even when coordinates fall on exact multiples of spacing (-0.14, 0.005).
+        voxels = voxelize_points(0.005, region.locations)
+        self.assertEqual(len(set(voxels)), 27)
+        cx, cy, cz = voxels[0]
+        expected_cube = {
+            (cx + dx, cy + dy, cz + dz)
+            for dx in (-1, 0, 1)
+            for dy in (-1, 0, 1)
+            for dz in (-1, 0, 1)
+        }
+        self.assertEqual(set(voxels), expected_cube)
+
+    def test_gaussian_like_empty_and_validation(self) -> None:
+        empty = AttentionRegion.gaussian_like(
+            locations=np.empty((0, 3)), weight=1.0, top_down=True
+        )
+        self.assertEqual(len(empty), 0)
+        with self.assertRaises(ValueError):
+            AttentionRegion.gaussian_like(locations=np.zeros((2, 2)), weight=1.0)
+        with self.assertRaises(ValueError):
+            AttentionRegion.gaussian_like(
+                locations=np.zeros((1, 3)), weight=1.0, spacing=0.0
             )
 
 

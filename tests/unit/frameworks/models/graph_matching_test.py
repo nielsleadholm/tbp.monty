@@ -13,6 +13,8 @@ from unittest.mock import MagicMock, patch, sentinel
 
 import numpy as np
 from hypothesis import given
+from hypothesis import strategies as st
+from hypothesis.extra.numpy import arrays
 
 from tbp.monty.cmp import AttentionRegion, Goal, NullMessage
 from tbp.monty.frameworks.agents import AgentID
@@ -21,7 +23,6 @@ from tbp.monty.frameworks.models.graph_matching import (
     GraphMemory,
     MontyForGraphMatching,
 )
-from tests.strategies.arrays import float64_array
 from tests.strategies.cmp import goals
 
 
@@ -57,7 +58,21 @@ class GraphLMProposeGoalsTest(unittest.TestCase):
 
 
 class GraphLMProposeRegionTest(unittest.TestCase):
-    @given(goals=goals(location_strategy=float64_array(shape=(3,)), min_goals=1))
+    @given(
+        goals=goals(
+            location_strategy=arrays(
+                dtype=np.float64,
+                shape=(3,),
+                elements=st.floats(
+                    min_value=-10.0,
+                    max_value=10.0,
+                    allow_nan=False,
+                    allow_infinity=False,
+                ),
+            ),
+            min_goals=1,
+        )
+    )
     def test_returns_attention_region_that_contains_goal_locations_if_has_goals(
         self,
         goals: list[Goal],
@@ -67,11 +82,17 @@ class GraphLMProposeRegionTest(unittest.TestCase):
 
         proposed_region = lm.propose_region()
 
+        self.assertEqual(len(proposed_region), 27 * len(goals))
+        self.assertTrue(np.all(proposed_region.top_down))
         for i, g in enumerate(goals):
             assert g.location is not None, "Goal location should not be None"
-            np.testing.assert_array_equal(proposed_region.locations[i], g.location)
-            self.assertEqual(proposed_region.weights[i], AttentionRegion.MAX_WEIGHT)
-            self.assertTrue(proposed_region.top_down[i])
+            start = i * 27
+            np.testing.assert_array_equal(proposed_region.locations[start], g.location)
+            self.assertEqual(proposed_region.weights[start], AttentionRegion.MAX_WEIGHT)
+            np.testing.assert_array_equal(
+                proposed_region.weights[start + 1 : start + 27],
+                np.full(26, AttentionRegion.MAX_WEIGHT / 2.0),
+            )
 
     def test_returns_empty_attention_region_if_has_no_goals(self) -> None:
         lm = GraphLM()

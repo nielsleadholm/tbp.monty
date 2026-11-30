@@ -29,6 +29,7 @@ def _sm_percept(
     location: np.ndarray,
     *,
     process_features_in_lm: bool = True,
+    on_object: bool = True,
     sender_id: str = "patch",
 ) -> Message:
     return Message(
@@ -36,6 +37,7 @@ def _sm_percept(
         morphological_features={
             "pose_vectors": SurfacePoseVectors(np.eye(3)),
             "pose_fully_defined": True,
+            "on_object": float(on_object),
         },
         non_morphological_features={},
         confidence=1.0,
@@ -142,7 +144,7 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertFalse(events[0]["hit"])
 
-    def test_location_only_percept_inside_top_down_voxel_is_still_a_miss(
+    def test_off_object_percept_inside_top_down_voxel_is_still_a_miss(
         self,
     ) -> None:
         grid = VoxelGrid(
@@ -155,6 +157,7 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
             _sm_percept(
                 np.array([0.005, 0.005, 0.005]),
                 process_features_in_lm=False,
+                on_object=False,
                 sender_id="patch",
             )
         ]
@@ -163,6 +166,33 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         assert result is not None
         self.assertEqual(len(result), 1)
         self.assertTrue(result[0].is_null())
+
+    def test_on_object_percept_with_delta_filtered_features_is_a_hit(
+        self,
+    ) -> None:
+        grid = VoxelGrid(
+            voxel_size=0.01,
+            voxels=[(0, 0, 0)],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
+        )
+        telemetry = DefaultAttentionSystemTelemetry()
+        # Simulates FeatureChangeFilter (delta_thresholds) setting
+        # process_features_in_lm=False on a valid on-object landing.
+        percepts = [
+            _sm_percept(
+                np.array([0.005, 0.005, 0.005]),
+                process_features_in_lm=False,
+                on_object=True,
+                sender_id="patch",
+            )
+        ]
+        result = TopDownNullObservationPolicy()(grid, percepts, telemetry=telemetry)
+        self.assertIsNone(result)
+        self.assertTrue(grid.top_down_voxels().empty)
+        events = telemetry.state_dict()["null_observations"]
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0]["hit"])
 
     @given(
         voxel_size=strategies.voxel_sizes,

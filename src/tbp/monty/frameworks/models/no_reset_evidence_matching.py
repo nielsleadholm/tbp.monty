@@ -31,7 +31,7 @@ from tbp.monty.frameworks.models.mixins.no_reset_evidence import (
     TheoreticalLimitLMLoggingMixin,
 )
 from tbp.monty.memento import Memento
-from tbp.monty.runtime import is_location_only_step
+from tbp.monty.runtime import is_location_only_step, is_null_observation_step
 
 __all__ = ["MontyForNoResetEvidenceGraphMatching", "NoResetEvidenceGraphLM"]
 
@@ -247,10 +247,14 @@ class NoResetEvidenceGraphLM(TheoreticalLimitLMLoggingMixin, EvidenceGraphLM):
         percepts: Sequence[Message],
     ) -> None:
         """Update the possible matches given an observation."""
+        if is_null_observation_step(percepts):
+            self._null_observation_step(ctx, percepts)
+            return
         if is_location_only_step(percepts):
             self._displace_hypotheses(percepts)
             return
 
+        self._last_step_was_null = False
         first_movement_detected = self._agent_moved_since_reset()
         buffer_data = self._add_displacements(percepts)
         self.buffer.append(buffer_data)
@@ -275,6 +279,9 @@ class NoResetEvidenceGraphLM(TheoreticalLimitLMLoggingMixin, EvidenceGraphLM):
 
         stats = self.collect_stats_to_save()
         self.buffer.update_stats(stats, append=self.has_detailed_logger)
+        self.buffer.update_stats(
+            {"null_observation_steps": False}, update_time=False, append=True
+        )
 
     def exploratory_step(
         self,
@@ -282,7 +289,7 @@ class NoResetEvidenceGraphLM(TheoreticalLimitLMLoggingMixin, EvidenceGraphLM):
         percepts: Sequence[Message],
     ) -> None:
         """Step without trying to recognize object (updating possible matches)."""
-        if is_location_only_step(percepts):
+        if is_null_observation_step(percepts) or is_location_only_step(percepts):
             self._displace_hypotheses(percepts)
             return
 

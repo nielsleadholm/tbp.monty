@@ -617,6 +617,78 @@ class AttentionRegion:
         )
 
     @classmethod
+    def gaussian_like(
+        cls,
+        locations: npt.ArrayLike,
+        weight: float,
+        spacing: float = 0.005,
+        top_down: bool = False,
+    ) -> AttentionRegion:
+        """Return a 3x3x3 Gaussian-like region centered on each location.
+
+        For each center location, emits the center with ``weight`` and its 26
+        axis/edge/corner neighbor locations (snapped to the centers of the
+        neighboring ``spacing``-sized cells to avoid floating-point face
+        rounding) with ``weight / 2``. On a voxel grid with ``voxel_size ==
+        spacing`` (default 5 mm), each location produces a 15x15x15 mm cube of
+        27 voxels with a 5x5x5 mm center voxel at ``weight`` and 26 surrounding
+        voxels at ``weight / 2``.
+
+        Args:
+            locations: (N, 3) body-frame center locations.
+            weight: Peak attention weight at each center; the 26 surrounding
+                neighbors receive ``weight / 2``.
+            spacing: Cell size / neighbor offset spacing in meters. Defaults to
+                0.005 (matching DefaultAttentionSystem's default voxel size).
+            top_down: Whether the region represents top-down attention
+                expectations.
+
+        Returns:
+            The region containing ``27 * N`` locations.
+
+        Raises:
+            ValueError: If ``locations`` is not of shape (N, 3) or ``spacing``
+                is not positive.
+        """
+        centers = np.asarray(locations, dtype=np.float64)
+        if centers.ndim != 2 or centers.shape[1] != 3:
+            raise ValueError(
+                f"locations must be of shape (N, 3), got {centers.shape}."
+            )
+        if spacing <= 0:
+            raise ValueError(f"spacing must be positive, got {spacing}.")
+        if len(centers) == 0:
+            return cls.empty()
+
+        neighbor_offsets = np.array(
+            [
+                (dx, dy, dz)
+                for dx in (-1, 0, 1)
+                for dy in (-1, 0, 1)
+                for dz in (-1, 0, 1)
+                if not (dx == 0 and dy == 0 and dz == 0)
+            ],
+            dtype=np.float64,
+        )
+        # Snap neighbor points to the center of each neighboring cell so exact
+        # multiples of `spacing` never suffer IEEE-754 floor boundary drift.
+        center_voxels = np.floor(centers / spacing)
+        neighbor_locations = (
+            center_voxels[:, np.newaxis, :]
+            + neighbor_offsets[np.newaxis, :, :]
+            + 0.5
+        ) * spacing
+        expanded_locations = np.concatenate(
+            [centers[:, np.newaxis, :], neighbor_locations], axis=1
+        ).reshape(-1, 3)
+
+        per_center_weights = np.full(27, weight / 2.0, dtype=np.float64)
+        per_center_weights[0] = weight
+        expanded_weights = np.tile(per_center_weights, len(centers))
+        expanded_top_down = np.full(len(expanded_locations), top_down, dtype=bool)
+        return cls(expanded_locations, expanded_weights, expanded_top_down)
+
+    @classmethod
     def concat(cls, regions: Iterable[AttentionRegion]) -> AttentionRegion:
         """Join regions into one, keeping their order.
 

@@ -1,0 +1,1132 @@
+# Copyright 2026 Thousand Brains Project
+#
+# Copyright may exist in Contributors' modifications
+# and/or contributions to the work.
+#
+# Use of this source code is governed by the MIT
+# license that can be found in the LICENSE file or at
+# https://opensource.org/licenses/MIT.
+"""3D MuJoCo 'cup' vs 'mug' visualization for top-down null observations.
+
+Procedurally generates two 3D Wavefront OBJ objects with identical cylindrical
+bodies and textures:
+  - ``cup``: body only (no handle)
+  - ``mug``: identical body + a 3D curved handle attached to the +X side
+
+Trains an ``EvidenceGraphLM`` (with ``BurstSamplingHypothesesUpdater`` and
+``EvidenceGoalGenerator``) in MuJoCo using a surface agent, then evaluates on
+``cup`` under two conditions from the identical initial pose and seed:
+  1. Baseline (``NoopAttentionSystem``)
+  2. Null observations (``DefaultAttentionSystem`` + ``TopDownNullObservationPolicy``)
+
+Saves a multi-panel visualization showing the rendered 3D MuJoCo objects, the
+empty-space jump view at the expected handle location, 3D hypothesis pruning on
+the null step, and evidence / hypothesis-count trajectories comparing baseline
+vs. null observations.
+
+Usage:
+    python tools/null_observation_demo/plot_cup_vs_mug_3d.py \
+        --output-dir tools/null_observation_demo/output
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+from functools import partial
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+from PIL import Image
+
+from tbp.monty.attention.attention_system import (
+    AttentionSystem,
+    DefaultAttentionSystem,
+    NoopAttentionSystem,
+)
+from tbp.monty.attention.null_observation import TopDownNullObservationPolicy
+from tbp.monty.attention.telemetry import DefaultAttentionSystemTelemetry
+from tbp.monty.context import RuntimeContext
+from tbp.monty.experiment.primary_target import PrimaryTarget
+from tbp.monty.experiment.sensor_module import ExperimentSensorModule
+from tbp.monty.frameworks.actions.action_samplers import ConstantSampler
+from tbp.monty.frameworks.actions.actions import (
+    MoveForward,
+    MoveTangentially,
+    OrientHorizontal,
+    OrientVertical,
+    SetAgentPose,
+    SetSensorRotation,
+)
+from tbp.monty.frameworks.agents import AgentID
+from tbp.monty.frameworks.environment_utils.transforms import (
+    DepthTo3DLocations,
+)
+from tbp.monty.frameworks.environments.environment import SemanticID
+from tbp.monty.frameworks.experiments.mode import ExperimentMode
+from tbp.monty.frameworks.models.evidence_matching.burst_sampling import (
+    BurstSamplingHypothesesUpdater,
+)
+from tbp.monty.frameworks.models.evidence_matching.learning_module import (
+    EvidenceGraphLM,
+)
+from tbp.monty.frameworks.models.evidence_matching.model import (
+    MontyForEvidenceGraphMatching,
+)
+from tbp.monty.frameworks.models.goal_generation import EvidenceGoalGenerator
+from tbp.monty.frameworks.models.motor_policies import (
+    SurfacePolicyCurvatureInformed,
+)
+from tbp.monty.frameworks.models.motor_policy_selectors import SinglePolicySelector
+from tbp.monty.frameworks.models.motor_system import MotorSystem
+from tbp.monty.frameworks.models.sensor_modules import CameraSM
+from tbp.monty.frameworks.sensors import Resolution2D, SensorConfig, SensorID
+from tbp.monty.geometry import Rotation
+from tbp.monty.simulators.mujoco.agents import SurfaceAgent
+from tbp.monty.simulators.mujoco.simulator import MuJoCoSimulator
+
+OBJECT_POS = (0.0, 1.5, 0.0)
+BODY_RADIUS = 0.042
+BODY_HEIGHT = 0.10
+HANDLE_CENTER_X = BODY_RADIUS
+HANDLE_MAJOR_R = 0.032
+HANDLE_TUBE_R = 0.0085
+
+
+# ---------------------------------------------------------------------------
+# 1. Procedural 3D OBJ + Texture generation for identical-body cup & mug
+# ---------------------------------------------------------------------------
+
+
+def _build_cylinder_mesh(
+    radius: float,
+    height: float,
+    n_theta: int = 48,
+    n_y: int = 20,
+) -> tuple[
+    list[tuple[float, float, float]],
+    list[tuple[float, float]],
+    list[tuple[int, int, int]],
+]:
+    """Build a closed Y-axis cylinder with outward-facing triangles and UVs.
+
+    Returns:
+        Tuple of ``(vertices, uvs, faces)`` using 1-based OBJ indices.
+    """
+    verts: list[tuple[float, float, float]] = []
+    uvs: list[tuple[float, float]] = []
+    faces: list[tuple[int, int, int]] = []
+
+    y_vals = np.linspace(-height / 2.0, height / 2.0, n_y)
+    # Side wall vertices (duplicate seam at theta = 2*pi for clean UVs)
+    for iy, y in enumerate(y_vals):
+        v_coord = iy / (n_y - 1)
+        for it in range(n_theta + 1):
+            u_coord = it / n_theta
+            theta = 2.0 * np.pi * u_coord
+            x = radius * np.cos(theta)
+            z = radius * np.sin(theta)
+            verts.append((float(x), float(y), float(z)))
+            # Keep body UVs in u in [0, 0.85] so [0.85, 1.0] can color the handle
+            uvs.append((float(u_coord * 0.8), float(v_coord)))
+
+    stride = n_theta + 1
+    for iy in range(n_y - 1):
+        for it in range(n_theta):
+            v00 = iy * stride + it + 1
+            v01 = iy * stride + (it + 1) + 1
+            v10 = (iy + 1) * stride + it + 1
+            v11 = (iy + 1) * stride + (it + 1) + 1
+            # Outward winding for (x=R cos t, z=R sin t)
+            faces.append((v00, v10, v11))
+            faces.append((v00, v11, v01))
+
+    # Top cap (y = +height/2, normal +Y)
+    top_center_idx = len(verts) + 1
+    verts.append((0.0, float(height / 2.0), 0.0))
+    uvs.append((0.4, 0.98))
+    top_ring_start = (n_y - 1) * stride + 1
+    for it in range(n_theta):
+        v0 = top_ring_start + it
+        v1 = top_ring_start + it + 1
+        faces.append((top_center_idx, v1, v0))
+
+    # Bottom cap (y = -height/2, normal -Y)
+    bot_center_idx = len(verts) + 1
+    verts.append((0.0, float(-height / 2.0), 0.0))
+    uvs.append((0.4, 0.02))
+    bot_ring_start = 1
+    for it in range(n_theta):
+        v0 = bot_ring_start + it
+        v1 = bot_ring_start + it + 1
+        faces.append((bot_center_idx, v0, v1))
+
+    return verts, uvs, faces
+
+
+def _append_handle_mesh(
+    verts: list[tuple[float, float, float]],
+    uvs: list[tuple[float, float]],
+    faces: list[tuple[int, int, int]],
+    attach_x: float,
+    major_r: float,
+    tube_r: float,
+    n_arc: int = 24,
+    n_tube: int = 16,
+) -> None:
+    """Append a 3D C-shaped torus-arc handle protruding along +X."""
+    base_idx = len(verts) + 1
+    # Arc angle phi from -pi/2 (bottom attachment) through 0 (+X apex) to +pi/2 (top)
+    phis = np.linspace(-0.55 * np.pi, 0.55 * np.pi, n_arc + 1)
+    psis = np.linspace(0.0, 2.0 * np.pi, n_tube + 1)
+
+    for ip, phi in enumerate(phis):
+        # Center of tube cross-section in XY plane
+        cx = attach_x + major_r * np.cos(phi)
+        cy = major_r * np.sin(phi)
+        # Radial outward direction in XY plane and Z axis
+        rx, ry = np.cos(phi), np.sin(phi)
+        for psi in psis:
+            px = cx + tube_r * np.cos(psi) * rx
+            py = cy + tube_r * np.cos(psi) * ry
+            pz = tube_r * np.sin(psi)
+            verts.append((float(px), float(py), float(pz)))
+            # Map handle UVs into the solid handle strip u in [0.85, 0.98]
+            uvs.append((0.92, float(ip / n_arc)))
+
+    stride = n_tube + 1
+    for ip in range(n_arc):
+        for it in range(n_tube):
+            v00 = base_idx + ip * stride + it
+            v01 = base_idx + ip * stride + (it + 1)
+            v10 = base_idx + (ip + 1) * stride + it
+            v11 = base_idx + (ip + 1) * stride + (it + 1)
+            faces.append((v00, v10, v11))
+            faces.append((v00, v11, v01))
+
+
+def _write_obj(
+    path: Path,
+    verts: list[tuple[float, float, float]],
+    uvs: list[tuple[float, float]],
+    faces: list[tuple[int, int, int]],
+) -> None:
+    lines = ["# Procedurally generated 3D mesh for Monty null-observation demo"]
+    for x, y, z in verts:
+        lines.append(f"v {x:.6f} {y:.6f} {z:.6f}")
+    for u, v in uvs:
+        lines.append(f"vt {u:.6f} {v:.6f}")
+    for a, b, c in faces:
+        lines.append(f"f {a}/{a} {b}/{b} {c}/{c}")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _write_texture(path: Path, size: int = 256) -> None:
+    """Create a smooth asymmetric ceramic texture shared identically by cup & mug.
+
+    A smooth hue/brightness gradient around the body ensures the body's yaw and
+    height are uniquely identifiable from a few surface observations, while being
+    100% identical between ``cup`` and ``mug``. Columns u >= 0.85 provide a warm
+    terracotta color for the mug handle.
+    """
+    u = np.linspace(0.0, 1.0, size)[None, :]
+    v = np.linspace(0.0, 1.0, size)[:, None]
+
+    # Smooth asymmetric pattern on the body (u in [0, 0.8])
+    theta = (u / 0.8) * 2.0 * np.pi
+    r = 0.55 + 0.30 * np.cos(theta) + 0.12 * np.sin(2.0 * np.pi * v)
+    g = 0.50 + 0.30 * np.sin(theta) + 0.10 * np.cos(2.0 * np.pi * v)
+    b = 0.55 + 0.25 * (v - 0.5) - 0.15 * np.cos(theta - 0.8)
+
+    # Distinct warm accent on the handle strip (u >= 0.83)
+    handle_mask = u >= 0.83
+    r = np.where(handle_mask, 0.88, r)
+    g = np.where(handle_mask, 0.42, g)
+    b = np.where(handle_mask, 0.22, b)
+
+    rgb = np.stack([r, g, b], axis=-1)
+    rgb = np.clip(rgb * 255.0, 0, 255).astype(np.uint8)
+    Image.fromarray(rgb, mode="RGB").save(path)
+
+
+def generate_cup_and_mug_assets(assets_dir: Path) -> Path:
+    """Generate identical-body ``cup`` and ``mug`` OBJ + PNG assets.
+
+    Returns:
+        Path to the directory containing ``cup/`` and ``mug/`` subdirectories.
+    """
+    cup_dir = assets_dir / "cup"
+    mug_dir = assets_dir / "mug"
+    cup_dir.mkdir(parents=True, exist_ok=True)
+    mug_dir.mkdir(parents=True, exist_ok=True)
+
+    verts, uvs, faces = _build_cylinder_mesh(BODY_RADIUS, BODY_HEIGHT)
+    _write_obj(cup_dir / "textured.obj", verts, uvs, faces)
+    _write_texture(cup_dir / "texture_map.png")
+
+    mug_verts = list(verts)
+    mug_uvs = list(uvs)
+    mug_faces = list(faces)
+    _append_handle_mesh(
+        mug_verts,
+        mug_uvs,
+        mug_faces,
+        attach_x=HANDLE_CENTER_X - 0.004,
+        major_r=HANDLE_MAJOR_R,
+        tube_r=HANDLE_TUBE_R,
+    )
+    _write_obj(mug_dir / "textured.obj", mug_verts, mug_uvs, mug_faces)
+    _write_texture(mug_dir / "texture_map.png")
+    return assets_dir
+
+
+# ---------------------------------------------------------------------------
+# 2. MuJoCo Surface-Agent Setup, Training, and Comparative Evaluation
+# ---------------------------------------------------------------------------
+
+
+def _make_simulator(assets_dir: Path) -> MuJoCoSimulator:
+    agent = partial(
+        SurfaceAgent,
+        agent_id=AgentID("agent_id_0"),
+        sensor_configs={
+            SensorID("patch"): SensorConfig(
+                position=(0.0, 0.0, 0.0),
+                resolution=Resolution2D(width=64, height=64),
+                zoom=10.0,
+            ),
+            SensorID("view_finder"): SensorConfig(
+                position=(0.0, 0.0, 0.03),
+                resolution=Resolution2D(width=64, height=64),
+                zoom=1.0,
+            ),
+        },
+        position=(0.0, 1.5, 0.14),
+    )
+    return MuJoCoSimulator(
+        agents=[agent],
+        data_path=assets_dir,
+        raise_actuate_missing=False,
+    )
+
+
+def _apply_transforms(
+    observations, proprioceptive_state, transforms: list
+):
+    obs = copy.deepcopy(observations)
+    for t in transforms:
+        obs = t.call(obs, state=proprioceptive_state)
+    return obs
+
+
+def _make_transforms() -> list:
+    return [
+        DepthTo3DLocations(
+            agent_id=AgentID("agent_id_0"),
+            sensor_ids=[SensorID("patch"), SensorID("view_finder")],
+            resolutions=[[64, 64], [64, 64]],
+            world_coord=True,
+            zooms=[10.0, 1.0],
+            get_all_points=True,
+            use_semantic_sensor=False,
+            depth_clip_sensors=[0],
+            clip_value=0.05,
+        ),
+    ]
+
+
+def _make_motor_system(use_goal_driven_actions: bool) -> MotorSystem:
+    policy = SurfacePolicyCurvatureInformed(
+        agent_id=AgentID("agent_id_0"),
+        alpha=0.1,
+        desired_object_distance=0.025,
+        pc_alpha=0.5,
+        max_pc_bias_steps=32,
+        min_general_steps=8,
+        min_heading_steps=12,
+        action_sampler=ConstantSampler(
+            actions=[
+                MoveForward,
+                MoveTangentially,
+                OrientHorizontal,
+                OrientVertical,
+            ],
+            rotation_degrees=5.0,
+            translation_distance=0.004,
+        ),
+        use_goal_driven_actions=use_goal_driven_actions,
+    )
+    return MotorSystem(policy_selector=SinglePolicySelector(policy=policy))
+
+
+def _make_monty(
+    attention_system: AttentionSystem,
+    *,
+    use_goal_driven_actions: bool,
+    min_post_goal_success_steps: int = 3,
+    trained_lm: EvidenceGraphLM | None = None,
+) -> MontyForEvidenceGraphMatching:
+    if trained_lm is not None:
+        lm = copy.deepcopy(trained_lm)
+        if lm.gsg is not None:
+            lm.gsg.parent_lm = lm
+            lm.gsg.min_post_goal_success_steps = min_post_goal_success_steps
+    else:
+        gsg = EvidenceGoalGenerator(
+            parent_lm=None,
+            goal_tolerances={"location": 0.015},
+            elapsed_steps_factor=10,
+            min_post_goal_success_steps=min_post_goal_success_steps,
+            x_percent_scale_factor=0.75,
+        )
+        lm = EvidenceGraphLM(
+            max_match_distance=0.01,
+            tolerances={
+                "patch": {
+                    "hsv": np.array([0.1, 0.2, 0.2]),
+                    "principal_curvatures_log": np.ones(2),
+                }
+            },
+            feature_weights={
+                "patch": {
+                    "hsv": np.array([2.0, 0.5, 0.5]),
+                    "pose_vectors": np.ones(3),
+                    "principal_curvatures_log": np.ones(2),
+                }
+            },
+            evidence_threshold_config="all",
+            x_percent_threshold=20,
+            object_evidence_threshold=1.0,
+            max_graph_size=0.3,
+            num_model_voxels_per_dim=100,
+            use_multithreading=False,
+            gsg=gsg,
+            hypotheses_updater_class=BurstSamplingHypothesesUpdater,
+            hypotheses_updater_args=dict(
+                max_nneighbors=5,
+                sampling_multiplier=0.8,
+                deletion_trigger_slope=0.2,
+                sampling_burst_duration=5,
+                burst_trigger_slope=1.0,
+            ),
+        )
+
+    patch_sm = CameraSM(
+        sensor_module_id="patch",
+        is_surface_sm=True,
+        features=[
+            "pose_vectors",
+            "pose_fully_defined",
+            "on_object",
+            "object_coverage",
+            "min_depth",
+            "mean_depth",
+            "hsv",
+            "principal_curvatures",
+            "principal_curvatures_log",
+            "gaussian_curvature",
+            "mean_curvature",
+            "gaussian_curvature_sc",
+            "mean_curvature_sc",
+        ],
+        save_raw_obs=False,
+    )
+    vf_sm = ExperimentSensorModule(
+        sensor_module_id="view_finder",
+        sensor_id=SensorID("view_finder"),
+        transforms=[],
+    )
+
+    return MontyForEvidenceGraphMatching(
+        sensor_modules=[patch_sm, vf_sm],
+        learning_modules=[lm],
+        motor_system=_make_motor_system(use_goal_driven_actions),
+        sm_to_agent_dict={
+            "patch": AgentID("agent_id_0"),
+            "view_finder": AgentID("agent_id_0"),
+        },
+        sm_to_lm_matrix=[[0]],
+        lm_to_lm_matrix=None,
+        lm_to_lm_vote_matrix=None,
+        attention_system=attention_system,
+    )
+
+
+def _capture_overview_image(
+    assets_dir: Path, obj_name: str, yaw_deg: float = -25.0
+) -> np.ndarray:
+    """Render a clean RGB view of the 3D object from slightly off-axis.
+
+    Returns:
+        RGB image array of shape (256, 256, 3).
+    """
+    agent = partial(
+        SurfaceAgent,
+        agent_id=AgentID("agent_id_0"),
+        sensor_configs={
+            SensorID("view_finder"): SensorConfig(
+                position=(0.0, 0.0, 0.0),
+                resolution=Resolution2D(width=256, height=256),
+                zoom=1.2,
+            ),
+        },
+        position=(0.02, 1.52, 0.22),
+    )
+    sim = MuJoCoSimulator(
+        agents=[agent],
+        data_path=assets_dir,
+        raise_actuate_missing=False,
+    )
+    try:
+        rot = Rotation.from_euler("y", yaw_deg, degrees=True)
+        q_wxyz = tuple(float(c) for c in rot.as_quat())
+        sim.add_object(
+            name=obj_name,
+            position=OBJECT_POS,
+            rotation=q_wxyz,
+            semantic_id=SemanticID(1),
+        )
+        obs = sim.observations
+        return obs[AgentID("agent_id_0")][SensorID("view_finder")]["rgba"][
+            :, :, :3
+        ].copy()
+    finally:
+        sim.close()
+
+
+def _train_cup_and_mug(assets_dir: Path) -> EvidenceGraphLM:
+    """Build complete 3D models of ``cup`` and ``mug`` by orbiting around each object.
+
+    Keeping both objects at identity rotation while orbiting the surface agent
+    around all azimuths and heights guarantees dense, canonical 3D coverage of
+    both the shared cylindrical body and the mug's +X handle.
+
+    Returns:
+        Trained EvidenceGraphLM holding graphs for ``cup`` and ``mug``.
+    """
+    # Remove unused quaternion import
+    sim = _make_simulator(assets_dir)
+    transforms = _make_transforms()
+    monty = _make_monty(NoopAttentionSystem(), use_goal_driven_actions=False)
+    monty.set_experiment_mode(ExperimentMode.TRAIN)
+    lm = monty.learning_modules[0]
+    ctx = RuntimeContext(rng=np.random.RandomState(42))
+
+    # Orbit poses around the object looking radially inward toward the Y axis.
+    # Surface patch depth is clipped at 0.05 m, so place camera ~2.5 cm from surface.
+    azimuths = np.linspace(0.0, 2.0 * np.pi, 36, endpoint=False)
+    y_offsets = np.linspace(-0.042, 0.042, 7)
+    orbit_radius = BODY_RADIUS + 0.025
+
+    def _look_at_quat(
+        cam_pos: np.ndarray, target_pos: np.ndarray
+    ) -> tuple[float, float, float, float]:
+        """Return camera orientation QuaternionWXYZ whose -Z axis points at target."""
+        forward = target_pos - cam_pos
+        forward /= np.linalg.norm(forward)
+        z_axis = -forward
+        up = np.array([0.0, 1.0, 0.0])
+        x_axis = np.cross(up, z_axis)
+        x_axis /= np.linalg.norm(x_axis)
+        y_axis = np.cross(z_axis, x_axis)
+        rot_mat = np.column_stack([x_axis, y_axis, z_axis])
+        q_wxyz = Rotation.from_matrix(rot_mat).as_quat()
+        return (float(q_wxyz[0]), float(q_wxyz[1]), float(q_wxyz[2]), float(q_wxyz[3]))
+
+    obj_center = np.array(OBJECT_POS, dtype=np.float64)
+
+    try:
+        for obj_idx, obj_name in enumerate(["cup", "mug"]):
+            sim.remove_all_objects()
+            sim.add_object(
+                name=obj_name,
+                position=OBJECT_POS,
+                rotation=(1.0, 0.0, 0.0, 0.0),
+                semantic_id=SemanticID(obj_idx + 1),
+            )
+            sim.reset()
+            monty.reset()
+            monty.switch_to_exploratory_step()
+            target = PrimaryTarget(
+                object_name=obj_name,
+                semantic_id=obj_idx + 1,
+                position=OBJECT_POS,
+                rotation=(1.0, 0.0, 0.0, 0.0),
+                euler_rotation=(0.0, 0.0, 0.0),
+                quat_rotation=np.array([0.0, 0.0, 0.0, 1.0]),
+                scale=(1.0, 1.0, 1.0),
+            )
+            monty.fixme_set_ground_truth(
+                primary_target=target,
+                semantic_id_to_label={SemanticID(obj_idx + 1): obj_name},
+            )
+
+            # Build scan poses: full 360-degree body scan
+            scan_poses: list[tuple[np.ndarray, np.ndarray]] = []
+            for y_off in y_offsets:
+                tgt = obj_center + np.array([0.0, y_off, 0.0])
+                for az in azimuths:
+                    cam = tgt + np.array(
+                        [orbit_radius * np.sin(az), 0.0, orbit_radius * np.cos(az)]
+                    )
+                    scan_poses.append((cam, tgt))
+
+            # For mug, also scan the +X handle from outside (+X, +Z, -Z) and
+            # scan the body behind the handle from angled +/-Z views so that
+            # cup is a strict geometric subset of mug (identical body + handle).
+            if obj_name == "mug":
+                for phi in np.linspace(-0.45 * np.pi, 0.45 * np.pi, 13):
+                    hx = (HANDLE_CENTER_X - 0.004) + HANDLE_MAJOR_R * np.cos(phi)
+                    hy = HANDLE_MAJOR_R * np.sin(phi)
+                    tgt = obj_center + np.array([hx, hy, 0.0])
+                    for cam_offset in [
+                        np.array([0.032, 0.0, 0.0]),
+                        np.array([0.0, 0.0, 0.032]),
+                        np.array([0.0, 0.0, -0.032]),
+                    ]:
+                        scan_poses.append((tgt + cam_offset, tgt))
+                # Angled views of the +X body wall behind the handle
+                for y_off in y_offsets:
+                    tgt = obj_center + np.array([BODY_RADIUS, y_off, 0.0])
+                    for z_sign in (-1.0, 1.0):
+                        cam = tgt + np.array([0.015, 0.0, z_sign * 0.025])
+                        scan_poses.append((cam, tgt))
+
+            for cam_pos, tgt_pos in scan_poses:
+                q = _look_at_quat(cam_pos, tgt_pos)
+                actions = [
+                    SetAgentPose(
+                        agent_id=AgentID("agent_id_0"),
+                        location=cam_pos,
+                        rotation_quat=q,
+                    ),
+                    SetSensorRotation(
+                        agent_id=AgentID("agent_id_0"),
+                        rotation_quat=(1.0, 0.0, 0.0, 0.0),
+                    ),
+                ]
+                obs, prop = sim.step(actions)
+                obs = _apply_transforms(obs, prop, transforms)
+                monty.motor_system._motor_only_step = False
+                monty.aggregate_sensory_inputs(ctx, obs, prop)
+                monty._step_learning_modules(ctx)
+
+            lm.detected_object = obj_name
+            lm.detected_rotation_r = None
+            lm.buffer.stats["detected_location_rel_body"] = (
+                lm.buffer.current_location()
+            )
+            monty.update_ltm()
+    finally:
+        sim.close()
+
+    return lm
+
+
+def _run_eval_episode(
+    assets_dir: Path,
+    trained_lm: EvidenceGraphLM,
+    *,
+    use_null_observations: bool,
+    max_steps: int = 300,
+    max_matching_steps: int = 45,
+    voxel_size: float = 0.015,
+) -> dict:
+    """Evaluate on ``cup`` (front-facing, identical to ``mug`` body) and log traces.
+
+    Returns:
+        Dictionary of trajectories, evidence curves, hypothesis counts, and snapshots.
+    """
+    sim = _make_simulator(assets_dir)
+    transforms = _make_transforms()
+    telemetry = DefaultAttentionSystemTelemetry()
+    if use_null_observations:
+        attention: AttentionSystem = DefaultAttentionSystem(
+            voxel_size=voxel_size,
+            null_observation_policy=TopDownNullObservationPolicy(),
+            telemetry=telemetry,
+        )
+    else:
+        attention = NoopAttentionSystem()
+
+    monty = _make_monty(
+        attention,
+        use_goal_driven_actions=True,
+        min_post_goal_success_steps=3,
+        trained_lm=trained_lm,
+    )
+    monty.set_experiment_mode(ExperimentMode.EVAL)
+    lm = monty.learning_modules[0]
+    ctx = RuntimeContext(rng=np.random.RandomState(42))
+
+    # Start slightly facing the front (-Z -> +Z face) of the cup (yaw=0):
+    # handle on 'mug' is at +X (out of view initially, directly to the right!).
+    sim.add_object(
+        name="cup",
+        position=OBJECT_POS,
+        rotation=(1.0, 0.0, 0.0, 0.0),
+        semantic_id=SemanticID(1),
+    )
+    obs, prop = sim.reset()
+    obs = _apply_transforms(obs, prop, transforms)
+    monty.reset()
+    target = PrimaryTarget(
+        object_name="cup",
+        semantic_id=1,
+        position=OBJECT_POS,
+        rotation=(1.0, 0.0, 0.0, 0.0),
+        euler_rotation=(0.0, 0.0, 0.0),
+        quat_rotation=np.array([0.0, 0.0, 0.0, 1.0]),
+        scale=(1.0, 1.0, 1.0),
+    )
+    monty.fixme_set_ground_truth(
+        primary_target=target,
+        semantic_id_to_label={SemanticID(1): "cup"},
+    )
+
+    ev_cup: list[float] = []
+    ev_mug: list[float] = []
+    cnt_cup: list[int] = []
+    cnt_mug: list[int] = []
+    null_step_indices: list[int] = []
+    jump_step_indices: list[int] = []
+    sensed_locs: list[np.ndarray] = []
+    first_null_snapshot: dict | None = None
+    first_off_obj_vf: np.ndarray | None = None
+    matching_steps = 0
+    recognized_at_step: int | None = None
+
+    try:
+        for _ in range(max_steps):
+            # Snapshot hypotheses right before a step if a top-down voxel is live
+            pre_hyps = None
+            pre_last_loc = None
+            had_td_voxel = False
+            if (
+                use_null_observations
+                and not monty.is_motor_only_step
+                and isinstance(attention, DefaultAttentionSystem)
+                and not attention._grid.top_down_voxels().empty
+                and first_null_snapshot is None
+                and "cup" in lm._hypotheses
+                and "mug" in lm._hypotheses
+            ):
+                had_td_voxel = True
+                pre_hyps = {
+                    "cup": copy.deepcopy(lm._hypotheses["cup"]),
+                    "mug": copy.deepcopy(lm._hypotheses["mug"]),
+                }
+                pre_last_loc = (
+                    lm.buffer.last_location.copy()
+                    if lm.buffer.last_location is not None
+                    else None
+                )
+
+            was_motor_only = monty.is_motor_only_step
+            actions = monty.step(ctx, obs, prop)
+
+            if not was_motor_only:
+                raw_sm = monty.sensor_module_outputs[0]
+                att_sm = (
+                    monty._attended_percepts[0]
+                    if monty._attended_percepts is not None
+                    else raw_sm
+                )
+                if (
+                    raw_sm is not None
+                    and not raw_sm.get_on_object()
+                    and first_off_obj_vf is None
+                ):
+                    first_off_obj_vf = obs[AgentID("agent_id_0")][
+                        SensorID("view_finder")
+                    ]["rgba"][:, :, :3].copy()
+
+                if lm.buffer.get_last_obs_processed():
+                    step_idx = matching_steps
+                    matching_steps += 1
+                    is_null = att_sm is not None and att_sm.is_null()
+                    if is_null:
+                        null_step_indices.append(step_idx)
+                    if monty._goals:
+                        jump_step_indices.append(step_idx)
+
+                    if att_sm is not None and att_sm.location is not None:
+                        sensed_locs.append(att_sm.location.copy())
+
+                    ev_c = (
+                        float(np.max(lm._hypotheses["cup"].evidence))
+                        if "cup" in lm._hypotheses and lm._hypotheses["cup"].count > 0
+                        else np.nan
+                    )
+                    ev_m = (
+                        float(np.max(lm._hypotheses["mug"].evidence))
+                        if "mug" in lm._hypotheses and lm._hypotheses["mug"].count > 0
+                        else np.nan
+                    )
+                    ev_cup.append(ev_c)
+                    ev_mug.append(ev_m)
+                    cnt_cup.append(
+                        lm._hypotheses["cup"].count if "cup" in lm._hypotheses else 0
+                    )
+                    cnt_mug.append(
+                        lm._hypotheses["mug"].count if "mug" in lm._hypotheses else 0
+                    )
+
+                    if (
+                        had_td_voxel
+                        and is_null
+                        and pre_hyps is not None
+                        and pre_last_loc is not None
+                        and att_sm is not None
+                    ):
+                        disp = att_sm.location - pre_last_loc
+                        displaced = {
+                            k: lm.hypotheses_updater.displace_hypotheses(
+                                pre_hyps[k], disp, k
+                            )
+                            for k in ("cup", "mug")
+                        }
+                        displacer = lm.hypotheses_updater._hypotheses_displacer
+                        pred_mask = {
+                            k: displacer.predicts_surface(displaced[k], k, "patch")
+                            for k in ("cup", "mug")
+                        }
+                        first_null_snapshot = {
+                            "step_idx": step_idx,
+                            "null_loc": att_sm.location.copy(),
+                            "raw_on_object": bool(raw_sm.get_on_object())
+                            if raw_sm is not None
+                            else False,
+                            "displaced": displaced,
+                            "pred_mask": pred_mask,
+                            "vf_rgb": obs[AgentID("agent_id_0")][
+                                SensorID("view_finder")
+                            ]["rgba"][:, :, :3].copy(),
+                        }
+
+                    lm.update_terminal_condition()
+                    if lm.terminal_state == "match" and recognized_at_step is None:
+                        recognized_at_step = matching_steps
+                        break
+                    if matching_steps >= max_matching_steps:
+                        break
+
+            obs, prop = sim.step(actions)
+            obs = _apply_transforms(obs, prop, transforms)
+    finally:
+        sim.close()
+
+    return {
+        "ev_cup": ev_cup,
+        "ev_mug": ev_mug,
+        "cnt_cup": cnt_cup,
+        "cnt_mug": cnt_mug,
+        "null_step_indices": null_step_indices,
+        "jump_step_indices": jump_step_indices,
+        "sensed_locs": np.array(sensed_locs) if sensed_locs else np.empty((0, 3)),
+        "first_null_snapshot": first_null_snapshot,
+        "first_off_obj_vf": first_off_obj_vf,
+        "matching_steps": matching_steps,
+        "terminal_state": lm.terminal_state,
+        "mlh": lm.current_mlh["graph_id"],
+        "possible_matches": list(lm.get_possible_matches()),
+        "recognized_at_step": recognized_at_step,
+        "attention_events": telemetry.state_dict()["null_observations"]
+        if use_null_observations
+        else [],
+    }
+
+
+def plot_cup_vs_mug(
+    cup_rgb: np.ndarray,
+    mug_rgb: np.ndarray,
+    cup_nodes: np.ndarray,
+    mug_nodes: np.ndarray,
+    baseline: dict,
+    null_obs: dict,
+    output_path: Path,
+) -> None:
+    """Render 2x3 visualization comparing baseline vs. null obs in 3D MuJoCo."""
+    fig = plt.figure(figsize=(17, 10), dpi=150)
+
+    # --- Top-Left: Rendered 3D Cup & Mug in MuJoCo ---
+    ax_objs = fig.add_subplot(2, 3, 1)
+    divider = np.full((256, 8, 3), 255, dtype=np.uint8)
+    combined_rgb = np.concatenate([cup_rgb, divider, mug_rgb], axis=1)
+    ax_objs.imshow(combined_rgb)
+    ax_objs.set_title(
+        "3D MuJoCo Objects: Cup (left) vs. Mug (right)\n"
+        "(Identical body & texture; mug adds +X handle)",
+        fontsize=10,
+    )
+    ax_objs.axis("off")
+
+    # --- Top-Middle: Viewfinder during the off-object jump + 3D learned graphs ---
+    ax_jump = fig.add_subplot(2, 3, 2)
+    snap = null_obs["first_null_snapshot"]
+    if snap is not None:
+        jump_img = snap["vf_rgb"]
+    elif null_obs["first_off_obj_vf"] is not None:
+        jump_img = null_obs["first_off_obj_vf"]
+    else:
+        jump_img = cup_rgb
+    ax_jump.imshow(jump_img)
+    h, w = jump_img.shape[:2]
+    ax_jump.plot(
+        w / 2, h / 2, marker="+", color="#ff2a6d", markersize=18, markeredgewidth=2.5
+    )
+    if snap is not None:
+        n_rem_mug = int(np.sum(snap["pred_mask"]["mug"]))
+        n_rem_cup = int(np.sum(snap["pred_mask"]["cup"]))
+        miss_desc = (
+            "No handle at target (ray hits cup wall behind) -> NullMessage!"
+            if snap["raw_on_object"]
+            else "Center sees empty space -> NullMessage!"
+        )
+        ax_jump.set_title(
+            f"Jump to Expected Handle (Step {snap['step_idx']})\n"
+            f"{miss_desc}\n"
+            f"Pruned: mug={n_rem_mug} hyps, cup={n_rem_cup} hyps",
+            fontsize=9.5,
+        )
+    else:
+        ax_jump.set_title("Jump Viewfinder Snapshot", fontsize=10)
+    ax_jump.axis("off")
+
+    # --- Top-Right: 3D Learned Models + Displaced Hypotheses on Null Step ---
+    ax3d = fig.add_subplot(2, 3, 3, projection="3d")
+    # Plot cup & mug learned graphs side-by-side (offset in X for clarity)
+    ax3d.scatter(
+        cup_nodes[:, 0] - 0.10,
+        cup_nodes[:, 2],
+        cup_nodes[:, 1],
+        s=10,
+        alpha=0.35,
+        color="#1f77b4",
+        label="Learned 'cup' graph",
+    )
+    ax3d.scatter(
+        mug_nodes[:, 0] + 0.10,
+        mug_nodes[:, 2],
+        mug_nodes[:, 1],
+        s=10,
+        alpha=0.35,
+        color="#ff7f0e",
+        label="Learned 'mug' graph",
+    )
+    if snap is not None:
+        # Show displaced hypotheses in each object's model frame!
+        cup_disp = snap["displaced"]["cup"].locations
+        cup_rem = snap["pred_mask"]["cup"]
+        mug_disp = snap["displaced"]["mug"].locations
+        mug_rem = snap["pred_mask"]["mug"]
+        cup_center = np.mean(cup_nodes, axis=0)
+        mug_center = np.mean(mug_nodes, axis=0)
+        near_cup = np.linalg.norm(cup_disp - cup_center, axis=1) < 0.14
+        near_mug = np.linalg.norm(mug_disp - mug_center, axis=1) < 0.14
+
+        if np.any(near_cup & ~cup_rem):
+            pts = cup_disp[near_cup & ~cup_rem]
+            ax3d.scatter(
+                pts[:, 0] - 0.10,
+                pts[:, 2],
+                pts[:, 1],
+                s=22,
+                color="#2ca02c",
+                alpha=0.75,
+                label="Clamped hyp (cup)",
+            )
+        if np.any(near_mug & mug_rem):
+            pts = mug_disp[near_mug & mug_rem]
+            ax3d.scatter(
+                pts[:, 0] + 0.10,
+                pts[:, 2],
+                pts[:, 1],
+                s=55,
+                marker="X",
+                color="#d62728",
+                label="Removed hyp (mug predicted handle)",
+                zorder=5,
+            )
+    ax3d.set_xlabel("X (cup left, mug right)")
+    ax3d.set_ylabel("Z")
+    ax3d.set_zlabel("Y (up)")
+    ax3d.set_title("Learned 3D Graphs & Null-Step Pruning", fontsize=10)
+    ax3d.legend(loc="upper left", fontsize=7.5)
+    ax3d.view_init(elev=18, azim=-60)
+
+    # --- Bottom-Left: Baseline Evidence Curve ---
+    ax_base = fig.add_subplot(2, 3, 4)
+    steps_b = np.arange(len(baseline["ev_cup"]))
+    ax_base.plot(
+        steps_b,
+        baseline["ev_cup"],
+        marker="o",
+        markersize=4,
+        linewidth=2.0,
+        color="#1f77b4",
+        label="cup (ground truth)",
+    )
+    ax_base.plot(
+        steps_b,
+        baseline["ev_mug"],
+        marker="s",
+        markersize=4,
+        linewidth=2.0,
+        linestyle="--",
+        color="#ff7f0e",
+        label="mug (with handle)",
+    )
+    ax_base.set_xlabel("Matching Step")
+    ax_base.set_ylabel("Max (MLH) Evidence")
+    ax_base.set_title(
+        f"Baseline (NoopAttentionSystem)\n"
+        f"Result: {baseline['terminal_state']} -> {baseline['mlh']} "
+        f"({baseline['matching_steps']} steps)",
+        fontsize=10,
+    )
+    ax_base.grid(visible=True, alpha=0.3)
+    ax_base.legend(loc="upper left", fontsize=8.5)
+
+    # --- Bottom-Middle: Null-Observation Evidence Curve ---
+    ax_null = fig.add_subplot(2, 3, 5)
+    steps_n = np.arange(len(null_obs["ev_cup"]))
+    for i, ns in enumerate(null_obs["null_step_indices"]):
+        ax_null.axvspan(
+            ns - 0.35,
+            ns + 0.35,
+            color="#f3e5f5",
+            alpha=0.9,
+            label="Null step" if i == 0 else None,
+        )
+    ax_null.plot(
+        steps_n,
+        null_obs["ev_cup"],
+        marker="o",
+        markersize=4,
+        linewidth=2.0,
+        color="#1f77b4",
+        label="cup (ground truth)",
+    )
+    ax_null.plot(
+        steps_n,
+        null_obs["ev_mug"],
+        marker="s",
+        markersize=4,
+        linewidth=2.0,
+        linestyle="--",
+        color="#ff7f0e",
+        label="mug (with handle)",
+    )
+    ax_null.set_xlabel("Matching Step")
+    ax_null.set_ylabel("Max (MLH) Evidence")
+    ax_null.set_title(
+        f"With Top-Down Null Observations\n"
+        f"Result: {null_obs['terminal_state']} -> {null_obs['mlh']} "
+        f"({null_obs['matching_steps']} steps)",
+        fontsize=10,
+    )
+    ax_null.grid(visible=True, alpha=0.3)
+    ax_null.legend(loc="upper left", fontsize=8.5)
+
+    # --- Bottom-Right: Hypothesis Counts Under Null Observations ---
+    ax_cnt = fig.add_subplot(2, 3, 6)
+    for i, ns in enumerate(null_obs["null_step_indices"]):
+        ax_cnt.axvspan(
+            ns - 0.35,
+            ns + 0.35,
+            color="#f3e5f5",
+            alpha=0.9,
+            label="Null step" if i == 0 else None,
+        )
+    ax_cnt.plot(
+        steps_n,
+        null_obs["cnt_cup"],
+        marker="o",
+        markersize=4,
+        linewidth=2.0,
+        color="#1f77b4",
+        label="cup hypotheses",
+    )
+    ax_cnt.plot(
+        steps_n,
+        null_obs["cnt_mug"],
+        marker="s",
+        markersize=4,
+        linewidth=2.0,
+        linestyle="--",
+        color="#ff7f0e",
+        label="mug hypotheses",
+    )
+    ax_cnt.set_xlabel("Matching Step")
+    ax_cnt.set_ylabel("Active Hypothesis Count")
+    ax_cnt.set_title("Hypothesis Counts (With Null Observations)", fontsize=10)
+    ax_cnt.grid(visible=True, alpha=0.3)
+    ax_cnt.legend(loc="upper right", fontsize=8.5)
+
+    fig.suptitle(
+        "3D MuJoCo Surface Agent: Null Observation Disambiguates "
+        "Cup vs. Mug at Missing Handle",
+        fontsize=13,
+        fontweight="bold",
+    )
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, bbox_inches="tight")
+    plt.close(fig)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("tools/null_observation_demo/output"),
+        help="Directory for generated meshes and figures.",
+    )
+    args = parser.parse_args()
+
+    assets_dir = generate_cup_and_mug_assets(args.output_dir / "cup_vs_mug_assets")
+    cup_rgb = _capture_overview_image(assets_dir, "cup")
+    mug_rgb = _capture_overview_image(assets_dir, "mug")
+
+    print("Training 3D models of 'cup' and 'mug' in MuJoCo...")
+    trained_lm = _train_cup_and_mug(assets_dir)
+    cup_nodes = trained_lm.graph_memory.get_locations_in_graph("cup", "patch")
+    mug_nodes = trained_lm.graph_memory.get_locations_in_graph("mug", "patch")
+    print(f"Learned graphs: cup={len(cup_nodes)} nodes, mug={len(mug_nodes)} nodes")
+
+    print("Running evaluation on 'cup' WITHOUT null observations (baseline)...")
+    baseline = _run_eval_episode(
+        assets_dir, trained_lm, use_null_observations=False
+    )
+    print(
+        f"  Baseline: terminal={baseline['terminal_state']}, mlh={baseline['mlh']}, "
+        f"steps={baseline['matching_steps']}, pm={baseline['possible_matches']}"
+    )
+
+    print("Running evaluation on 'cup' WITH top-down null observations...")
+    null_obs = _run_eval_episode(
+        assets_dir, trained_lm, use_null_observations=True
+    )
+    print(
+        f"  Null obs: terminal={null_obs['terminal_state']}, mlh={null_obs['mlh']}, "
+        f"steps={null_obs['matching_steps']}, "
+        f"null_steps={null_obs['null_step_indices']}, "
+        f"pm={null_obs['possible_matches']}"
+    )
+    if null_obs["attention_events"]:
+        hits = sum(1 for e in null_obs["attention_events"] if e["hit"])
+        misses = sum(1 for e in null_obs["attention_events"] if not e["hit"])
+        print(f"  Attention top-down events: {hits} hits, {misses} misses")
+
+    out_file = args.output_dir / "cup_vs_mug_null_observation.png"
+    plot_cup_vs_mug(
+        cup_rgb, mug_rgb, cup_nodes, mug_nodes, baseline, null_obs, out_file
+    )
+    print(f"Saved figure to {out_file}")
+
+
+if __name__ == "__main__":
+    main()

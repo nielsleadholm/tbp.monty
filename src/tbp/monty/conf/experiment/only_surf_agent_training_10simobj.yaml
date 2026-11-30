@@ -6,6 +6,7 @@ defaults:
   - /monty/learning_module: displacement_delta
   - /monty/sensor_module: camera_surf_rgba
   - /monty/connectivity: 1lm_1sm
+  - /monty/attention_system: null_observations
   - /environment: mujoco_ycb_surf_agent
   - /env_interface: train_simobj_predefined
   - /env_interface/transform: missing_depthto3d_sensor2_semantic0_clip

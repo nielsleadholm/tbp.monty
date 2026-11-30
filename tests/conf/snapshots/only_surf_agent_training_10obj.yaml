@@ -75,6 +75,12 @@ experiment:
       - - 0
       lm_to_lm_matrix: null
       lm_to_lm_vote_matrix: null
+      attention_system:
+        _target_: tbp.monty.attention.attention_system.DefaultAttentionSystem
+        null_observation_policy:
+          _target_: tbp.monty.attention.null_observation.TopDownNullObservationPolicy
+        telemetry:
+          _target_: tbp.monty.attention.telemetry.DefaultAttentionSystemTelemetry
     environment:
       env_init_args:
         data_path: ${path.expanduser:${oc.env:MONTY_DATA}/mujoco/objects/ycb}

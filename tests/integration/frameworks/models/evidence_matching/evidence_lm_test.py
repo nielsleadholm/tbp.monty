@@ -657,14 +657,10 @@ class EvidenceLMTest(BaseGraphTest):
             exp.run()
 
             self.assertGreater(
-                total_null_steps,
+                total_hits,
                 0,
-                "Expected at least one NullMessage to reach the LM.",
-            )
-            self.assertGreater(
-                total_hits + total_misses,
-                0,
-                "Expected top-down attention expectations to be evaluated.",
+                "Expected top-down attention expectations to record hits on "
+                "successful jumps.",
             )
 
             # Explicitly test an off-object JumpToGoal into the void:
@@ -702,6 +698,9 @@ class EvidenceLMTest(BaseGraphTest):
             exp.model._goals = exp.model._attention_system.step(
                 [void_goal], [lm.propose_region()]
             )
+            # Gaussian-like region produces 27 top-down voxels (1 at 1.0, 26 at 0.5).
+            td = exp.model._attention_system._grid.top_down_voxels()
+            self.assertEqual(len(td), 27)
             exp.model._step_motor_system(ctx, obs, prop)
             jump_actions = exp.model._actions
             self.assertTrue(
@@ -713,12 +712,20 @@ class EvidenceLMTest(BaseGraphTest):
             obs_void, prop_void = exp.env_interface.step(jump_actions)
             undo_actions = exp.model.step(ctx, obs_void, prop_void)
 
-            # Raw percept is off-object, attended percept is a NullMessage.
+            # Raw percept is off-object, attended percept is a NullMessage at the
+            # center (highest-weight) voxel of the 27-voxel cube.
             self.assertFalse(exp.model.sensor_module_outputs[0].get_on_object())
-            self.assertTrue(exp.model._attended_percepts[0].is_null())
-            # LM processed the null observation on this step.
+            null_msg = exp.model._attended_percepts[0]
+            self.assertTrue(null_msg.is_null())
+            self.assertAlmostEqual(null_msg.info["weight"], 1.0)
+            # LM processed the null observation on this step and excluded its
+            # location from on-object locations.
             self.assertTrue(lm.buffer.stats["null_observation_steps"][-1])
             self.assertTrue(lm.buffer.stats["lm_processed_steps"][-1])
+            on_obj_locs = lm.buffer.get_all_locations_on_object()
+            self.assertFalse(
+                np.any(np.all(np.isclose(on_obj_locs, null_msg.location), axis=1))
+            )
             # JumpToGoal undid the jump on the very same step!
             self.assertTrue(
                 any(isinstance(a, SetAgentPose) for a in undo_actions),

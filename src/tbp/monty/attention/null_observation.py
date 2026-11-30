@@ -40,14 +40,17 @@ class NoopNullObservationPolicy(NullObservationPolicy):
 
 
 class TopDownNullObservationPolicy(NullObservationPolicy):
-    """Emit NullMessages when no feature-carrying percept lands in a top-down voxel.
+    """Emit NullMessages when no on-object percept lands in a top-down voxel.
 
     Rules:
         - Only positively weighted voxels tagged ``top_down`` represent live
           expectations. If there are none, returns ``None`` (no null emitted).
-        - Checks whether any feature-carrying SM percept (``is_from_sm()`` and
-          ``process_features_in_lm`` and ``location is not None``) lands in an
-          active top-down voxel (exact voxel membership).
+        - Checks whether any on-object SM percept (``is_from_sm()`` and
+          ``get_on_object()`` and ``location is not None``) lands in an active
+          top-down voxel (exact voxel membership). Using ``get_on_object()``
+          rather than ``process_features_in_lm`` ensures that an on-object
+          observation withheld by a sensor module's ``FeatureChangeFilter``
+          (``delta_thresholds``) is still recognized as a surface hit.
         - Clears the ``top_down`` tag on all evaluated top-down voxels regardless
           of hit or miss so each expectation is evaluated once.
         - On a hit, returns ``None`` so normal percept processing proceeds.
@@ -68,18 +71,18 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
         if td.empty:
             return None
 
-        feature_percepts = [
+        on_object_percepts = [
             p
             for p in percepts
             if p is not None
             and p.is_from_sm()
-            and p.process_features_in_lm
+            and p.get_on_object()
             and p.location is not None
         ]
 
-        if feature_percepts:
+        if on_object_percepts:
             points = np.array(
-                [p.location for p in feature_percepts], dtype=np.float64
+                [p.location for p in on_object_percepts], dtype=np.float64
             )
             hit = bool(voxel_grid.top_down_at_points(points).any())
         else:
