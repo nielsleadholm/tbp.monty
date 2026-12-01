@@ -6,6 +6,7 @@ defaults:
   - /monty/learning_module: evidence_1lm_nn10_dod003
   - /monty/sensor_module: camera_dist_noise_raw1_salience
   - /monty/connectivity: 1lm_1sm
+  - /monty/attention_system: null_observations_no_goal_filter
   - /environment: mujoco_ycb_dist_agent
   - /env_interface: eval_simobj_random
   - /env_interface/positioning_procedures_eval: getgoodview_viewfinder_patch

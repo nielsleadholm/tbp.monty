@@ -1,0 +1,10 @@
+# @package experiment.config.monty_config
+
+attention_system:
+  _target_: tbp.monty.attention.attention_system.DefaultAttentionSystem
+  goal_filter:
+    _target_: tbp.monty.attention.goal_filter.NoopGoalFilter
+  null_observation_policy:
+    _target_: tbp.monty.attention.null_observation.TopDownNullObservationPolicy
+  telemetry:
+    _target_: tbp.monty.attention.telemetry.DefaultAttentionSystemTelemetry
