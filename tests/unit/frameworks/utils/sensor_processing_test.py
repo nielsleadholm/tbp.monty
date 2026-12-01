@@ -8,7 +8,7 @@
 # https://opensource.org/licenses/MIT.
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -20,6 +20,8 @@ from tbp.monty.frameworks.utils.sensor_processing import (
     arc_from_projection,
     directional_curvature,
     point_pair_features,
+    principal_curvatures,
+    surface_normal_total_least_squares,
 )
 from tbp.monty.frameworks.utils.spatial_arithmetics import (
     normalize,
@@ -233,3 +235,117 @@ class PointPairFeaturesTest(unittest.TestCase):
             atol=DEFAULT_TOLERANCE,
             rtol=0,
         )
+
+
+def _flat_patch_point_cloud(dim: int = 16) -> tuple[np.ndarray, int]:
+    """Create a square flat xy-plane point cloud with all pixels on-object.
+
+    Returns:
+        Tuple of ``(point_cloud, center_id)``.
+    """
+    xs, ys = np.meshgrid(np.linspace(-0.01, 0.01, dim), np.linspace(-0.01, 0.01, dim))
+    pc = np.zeros((dim * dim, 4), dtype=np.float64)
+    pc[:, 0] = xs.ravel()
+    pc[:, 1] = ys.ravel()
+    pc[:, 2] = 0.0
+    pc[:, 3] = 1.0
+    half = dim // 2
+    center_id = half + dim * half
+    return pc, center_id
+
+
+class EigenvalueStabilityTest(unittest.TestCase):
+    def test_tls_symmetrizes_covariance_matrix_before_eig(self) -> None:
+        pc, center_id = _flat_patch_point_cloud(dim=16)
+        view_dir = np.array([0.0, 0.0, 1.0])
+        captured: list[np.ndarray] = []
+        real_eig = np.linalg.eig
+
+        def spy_eig(mat: np.ndarray):
+            captured.append(mat.copy())
+            return real_eig(mat)
+
+        with patch("numpy.linalg.eig", side_effect=spy_eig):
+            normal, valid = surface_normal_total_least_squares(pc, center_id, view_dir)
+
+        self.assertTrue(valid)
+        np.testing.assert_allclose(normal, [0.0, 0.0, 1.0], atol=DEFAULT_TOLERANCE)
+        self.assertEqual(len(captured), 1)
+        np.testing.assert_array_equal(captured[0], captured[0].T)
+
+    def test_tls_handles_tiny_complex_split_on_larger_eigenvalues(self) -> None:
+        pc, center_id = _flat_patch_point_cloud(dim=16)
+        view_dir = np.array([0.0, 0.0, 1.0])
+        eig_val = np.array([1e-6 + 1e-18j, 1e-6 - 1e-18j, 0.0 + 0.0j])
+        eig_vec = np.array(
+            [
+                [1 / np.sqrt(2), 1 / np.sqrt(2), 0.0],
+                [1j / np.sqrt(2), -1j / np.sqrt(2), 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.complex128,
+        )
+
+        with patch("numpy.linalg.eig", return_value=(eig_val, eig_vec)):
+            normal, valid = surface_normal_total_least_squares(pc, center_id, view_dir)
+
+        self.assertTrue(valid)
+        np.testing.assert_allclose(normal, [0.0, 0.0, 1.0], atol=DEFAULT_TOLERANCE)
+
+    def test_tls_returns_invalid_on_complex_minimum_eigenvector(self) -> None:
+        pc, center_id = _flat_patch_point_cloud(dim=16)
+        view_dir = np.array([0.0, 0.0, 1.0])
+        eig_val = np.array([0.0 + 1e-18j, 0.0 - 1e-18j, 1e-4 + 0.0j])
+        eig_vec = np.array(
+            [
+                [1 / np.sqrt(2), 1 / np.sqrt(2), 0.0],
+                [1j / np.sqrt(2), -1j / np.sqrt(2), 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.complex128,
+        )
+
+        with patch("numpy.linalg.eig", return_value=(eig_val, eig_vec)):
+            _, valid = surface_normal_total_least_squares(pc, center_id, view_dir)
+
+        self.assertFalse(valid)
+
+    def test_tls_returns_invalid_on_large_complex_eigenvalues(self) -> None:
+        pc, center_id = _flat_patch_point_cloud(dim=16)
+        view_dir = np.array([0.0, 0.0, 1.0])
+        eig_val = np.array([1e-4 + 1e-2j, 1e-4 - 1e-2j, 0.0 + 0.0j])
+        eig_vec = np.eye(3, dtype=np.complex128)
+
+        with patch("numpy.linalg.eig", return_value=(eig_val, eig_vec)):
+            _, valid = surface_normal_total_least_squares(pc, center_id, view_dir)
+
+        self.assertFalse(valid)
+
+    def test_principal_curvatures_returns_invalid_on_complex_eigenpairs(self) -> None:
+        pc, center_id = _flat_patch_point_cloud(dim=16)
+        n_dir = np.array([0.0, 0.0, 1.0])
+        eig_val = np.array([1.0 + 1e-12j, 1.0 - 1e-12j])
+        eig_vec = np.array(
+            [
+                [1 / np.sqrt(2), 1 / np.sqrt(2)],
+                [1j / np.sqrt(2), -1j / np.sqrt(2)],
+            ],
+            dtype=np.complex128,
+        )
+
+        with patch("numpy.linalg.eig", return_value=(eig_val, eig_vec)):
+            k1, k2, pc1_dir, pc2_dir, valid = principal_curvatures(pc, center_id, n_dir)
+
+        self.assertFalse(valid)
+        self.assertEqual((k1, k2, pc1_dir, pc2_dir), (0, 0, [0, 0, 0], [0, 0, 0]))
+
+    def test_principal_curvatures_returns_invalid_on_linalg_error(self) -> None:
+        pc, center_id = _flat_patch_point_cloud(dim=16)
+        n_dir = np.array([0.0, 0.0, 1.0])
+
+        with patch(
+            "numpy.linalg.eig", side_effect=np.linalg.LinAlgError("did not converge")
+        ):
+            _, _, _, _, valid = principal_curvatures(pc, center_id, n_dir)
+
+        self.assertFalse(valid)

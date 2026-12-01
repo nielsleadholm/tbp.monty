@@ -433,21 +433,33 @@ def surface_normal_total_least_squares(
             logger.debug("Surface normal covariance matrix is not symmetric.")
             return n_dir, valid_sn
 
+        # Eliminate tiny floating-point asymmetry (e.g. 1-ULP differences from
+        # matmul) so `np.linalg.eig` does not split repeated eigenvalues into
+        # complex conjugate pairs.
+        m_mat = 0.5 * (m_mat + m_mat.T)
+
         try:
             # Find eigenvector of M with the minimum eigenvalue
             eig_val, eig_vec = np.linalg.eig(m_mat)
-            # We know `m_mat` is real and symmetric because both `x_mat.T @ x_mat`
-            # and `p_mean @ p_mean.T` are real symmetric matrices. By the
-            # spectral theorem, its eigenvalues are real, and it admits an
-            # orthonormal basis of real eigenvectors, so discarding the zero
-            # imaginary components is safe.
-            assert np.isreal(eig_val).all() and np.isreal(eig_vec).all()
-            eig_val = np.real(eig_val)
-            eig_vec = np.real(eig_vec)
+            if not np.allclose(np.imag(eig_val), 0):
+                logger.debug(
+                    "Warning : Complex eigenvalues encountered in surface normal "
+                    "estimation!"
+                )
+                return n_dir, valid_sn
+
+            min_idx = int(np.argmin(np.real(eig_val)))
+            min_eig_vec = eig_vec[:, min_idx]
+            if not np.allclose(np.imag(min_eig_vec), 0):
+                logger.debug(
+                    "Warning : Complex eigenvector encountered for minimum "
+                    "eigenvalue in surface normal estimation!"
+                )
+                return n_dir, valid_sn
 
             # The eigenvector with the smallest eigenvalue is the direction of
             # minimum point-cloud variation: the normal to the best-fit plane.
-            n_dir = eig_vec[:, np.argmin(eig_val)]
+            n_dir = np.real(min_eig_vec)
             valid_sn = True
 
             # Align SN with viewing direction
@@ -705,19 +717,34 @@ def principal_curvatures(
 
             # Step 4) compute the principle curvatures and directions:
             # TODO: here convex PCs are negative but I think they should be positive
-            m = np.linalg.inv(guv).dot(buv)
+            try:
+                m = np.linalg.inv(guv).dot(buv)
 
-            # Solve the symmetric-definite generalized eigenvalue problem:
-            #
-            #     buv @ v = k * guv @ v
-            #
-            # `buv` is real symmetric and `guv` is real symmetric positive
-            # definite, so the generalized spectral theorem guarantees real
-            # eigenvalues and a complete basis of real eigenvectors.
-            eigval, eigvec = np.linalg.eig(m)
+                # Solve the symmetric-definite generalized eigenvalue problem:
+                #
+                #     buv @ v = k * guv @ v
+                #
+                # `buv` is real symmetric and `guv` is real symmetric positive
+                # definite, so the generalized spectral theorem guarantees real
+                # eigenvalues and a complete basis of real eigenvectors.
+                eigval, eigvec = np.linalg.eig(m)
+            except np.linalg.LinAlgError:
+                logger.debug(
+                    "Warning : Non-diagonalizable matrix encountered in "
+                    "get-curvature-at-point!"
+                )
+                return 0, 0, [0, 0, 0], [0, 0, 0], False
+
+            if not (
+                np.allclose(np.imag(eigval), 0) and np.allclose(np.imag(eigvec), 0)
+            ):
+                logger.debug(
+                    "Warning : Complex eigenpairs encountered in "
+                    "get-curvature-at-point!"
+                )
+                return 0, 0, [0, 0, 0], [0, 0, 0], False
 
             # Order principal curvatures from largest to smallest.
-            assert np.isreal(eigval).all() and np.isreal(eigvec).all()
             eigval = np.real(eigval)
             eigvec = np.real(eigvec)
             idx = eigval.argsort()[::-1]
