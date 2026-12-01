@@ -35,6 +35,9 @@ from tbp.monty.frameworks.models.evidence_matching.hypotheses_updater import (
     HypothesesUpdater,
     HypothesesUpdaterTelemetry,
 )
+from tbp.monty.frameworks.models.evidence_matching.offspring_sampling import (
+    OffspringHypothesisSampler,
+)
 from tbp.monty.frameworks.models.goal_generation import EvidenceGoalGenerator
 from tbp.monty.frameworks.models.graph_matching import GraphLM
 from tbp.monty.frameworks.utils.graph_matching_utils import (
@@ -252,6 +255,13 @@ class EvidenceGraphLM(GraphLM):
         gsg: EvidenceGoalGenerator | None = None,
         hypotheses_updater_class: type[HypothesesUpdater] = DefaultHypothesesUpdater,
         hypotheses_updater_args: dict | None = None,
+        sample_offspring_on_goal: bool = False,
+        num_offspring: int = 50,
+        offspring_rotation_sigma_outer_deg: float = 5.0,
+        offspring_rotation_sigma_inner_deg: float = 1.0,
+        offspring_location_sigma_outer: float = 0.005,
+        offspring_location_sigma_inner: float = 0.001,
+        offspring_dip_weight: float = 1.0,
         *args,
         **kwargs,
     ) -> None:
@@ -288,6 +298,16 @@ class EvidenceGraphLM(GraphLM):
         self.max_graph_size = max_graph_size
         # --- Debugging Params ---
         self.use_multithreading = use_multithreading
+        # --- Offspring Sampling Params ---
+        self.sample_offspring_on_goal = sample_offspring_on_goal
+        self.offspring_sampler = OffspringHypothesisSampler(
+            num_offspring=num_offspring,
+            rotation_sigma_outer_deg=offspring_rotation_sigma_outer_deg,
+            rotation_sigma_inner_deg=offspring_rotation_sigma_inner_deg,
+            location_sigma_outer=offspring_location_sigma_outer,
+            location_sigma_inner=offspring_location_sigma_inner,
+            dip_weight=offspring_dip_weight,
+        )
 
         # TODO make sure we always extract pose features and remove this
         self.tolerances = add_pose_features_to_tolerances(tolerances)
@@ -392,6 +412,8 @@ class EvidenceGraphLM(GraphLM):
 
         if self.gsg is not None:
             self.gsg.step(ctx, feature_percepts)
+            if self.sample_offspring_on_goal and self.gsg.output_goals():
+                self._sample_offspring_hypotheses(ctx, feature_percepts)
 
         stats = self.collect_stats_to_save()
         self.buffer.update_stats(stats, append=self.has_detailed_logger)
@@ -429,11 +451,93 @@ class EvidenceGraphLM(GraphLM):
 
         if self.gsg is not None:
             self.gsg.step(ctx, list(percepts))
+            if self.sample_offspring_on_goal and self.gsg.output_goals():
+                self._sample_offspring_hypotheses(ctx, percepts)
 
         stats = self.collect_stats_to_save()
         self.buffer.update_stats(stats, append=self.has_detailed_logger)
         self.buffer.update_stats(
             {"null_observation_steps": True}, update_time=False, append=True
+        )
+
+    def _sample_offspring_hypotheses(
+        self,
+        ctx: RuntimeContext,
+        percepts: Sequence[Message],
+    ) -> None:
+        """Sample offspring hypotheses around the current MLH before testing a goal.
+
+        Called after the GSG emits a hypothesis-testing goal. Offspring are sampled
+        in a Difference-of-Gaussians halo around the MLH in both SO(3) rotation and
+        3D object location, initialized with evidence one optimal observation below
+        the MLH so they remain competitive if the MLH itself is slightly misaligned
+        and gets penalized by a subsequent null observation.
+
+        Args:
+            ctx: Runtime context providing the RNG.
+            percepts: Percepts processed on the current step, used to determine how
+                many input channels contributed to a single optimal observation.
+        """
+        if self.offspring_sampler.num_offspring == 0:
+            return
+
+        mlh = self._get_current_mlh()
+        graph_id = mlh["graph_id"]
+        if graph_id not in self._hypotheses or self._hypotheses[graph_id].count == 0:
+            return
+
+        stored_channels = set(self.graph_memory.get_input_channels_in_graph(graph_id))
+        usable_channels = {
+            p.sender_id
+            for p in percepts
+            if p.process_features_in_lm
+            and not p.is_null()
+            and p.sender_id in stored_channels
+        }
+        num_channels = max(len(usable_channels), 1)
+        optimal_obs_evidence = (
+            (1.0 + self.feature_evidence_increment) * self.present_weight * num_channels
+        )
+        initial_evidence = float(mlh["evidence"]) - optimal_obs_evidence
+
+        offspring = self.offspring_sampler.sample(
+            mlh_location=mlh["location"],
+            mlh_rotation=mlh["rotation"],
+            initial_evidence=initial_evidence,
+            rng=ctx.rng,
+        )
+        prev_count = self._hypotheses[graph_id].count
+        self._hypotheses[graph_id] = self.hypotheses_updater.add_hypotheses(
+            hypotheses=self._hypotheses[graph_id],
+            new_hypotheses=offspring,
+            graph_id=graph_id,
+        )
+
+        offspring_ids = np.arange(
+            prev_count, prev_count + offspring.count, dtype=np.int_
+        )
+        if graph_id in self.hypotheses_updater_telemetry:
+            tel = self.hypotheses_updater_telemetry[graph_id]
+            if tel is not None:
+                tel["offspring_added_ids"] = offspring_ids
+                if "added_ids" in tel:
+                    tel["added_ids"] = np.concatenate([tel["added_ids"], offspring_ids])
+                if (
+                    "ages" in tel
+                    and hasattr(self.hypotheses_updater, "evidence_slope_trackers")
+                    and graph_id in self.hypotheses_updater.evidence_slope_trackers
+                ):
+                    tracker = self.hypotheses_updater.evidence_slope_trackers[graph_id]
+                    tel["ages"] = tracker.hyp_ages()
+                    tel["evidence_slopes"] = tracker.calculate_slopes()
+
+        logger.debug(
+            "Sampled %d offspring hypotheses around MLH of %s with initial evidence "
+            "%.3f (MLH evidence %.3f).",
+            offspring.count,
+            graph_id,
+            initial_evidence,
+            float(mlh["evidence"]),
         )
 
     def exploratory_step(

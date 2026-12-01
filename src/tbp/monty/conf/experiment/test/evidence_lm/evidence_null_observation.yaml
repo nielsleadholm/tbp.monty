@@ -25,6 +25,7 @@ experiment:
     monty_config:
       learning_modules:
         learning_module_0:
+          sample_offspring_on_goal: true
           gsg:
             min_post_goal_success_steps: 2
     logging:

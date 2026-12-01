@@ -23,5 +23,9 @@ experiment:
     seed: 42
     supervised_lm_ids: []
     python_log_level: DEBUG
+    monty_config:
+      learning_modules:
+        learning_module_0:
+          sample_offspring_on_goal: true
     logging:
       run_name: base_77obj_surf_agent

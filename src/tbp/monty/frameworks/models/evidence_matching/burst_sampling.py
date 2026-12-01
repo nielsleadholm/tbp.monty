@@ -313,6 +313,34 @@ class BurstSamplingHypothesesUpdater:
             return hypotheses
         return self._hypotheses_displacer.displace_hypotheses(displacement, hypotheses)
 
+    def add_hypotheses(
+        self,
+        hypotheses: Hypotheses,
+        new_hypotheses: Hypotheses,
+        graph_id: str,
+    ) -> Hypotheses:
+        """Append externally spawned hypotheses and register them in the slope tracker.
+
+        Args:
+            hypotheses: Existing hypothesis space for ``graph_id``.
+            new_hypotheses: Newly generated hypotheses (e.g. offspring) to append.
+            graph_id: Identifier of the graph being updated.
+
+        Returns:
+            Combined hypothesis space with ``new_hypotheses`` appended.
+        """
+        if new_hypotheses.count == 0:
+            return hypotheses
+        if graph_id not in self.evidence_slope_trackers:
+            self.evidence_slope_trackers[graph_id] = EvidenceSlopeTracker()
+        tracker = self.evidence_slope_trackers[graph_id]
+        if tracker.total_size() == 0 and hypotheses.count > 0:
+            tracker.add_hyp_with_initial_evidence(hypotheses.evidence)
+        tracker.add_hyp_with_initial_evidence(new_hypotheses.evidence)
+        if hypotheses.count == 0:
+            return new_hypotheses
+        return Hypotheses.concatenate([hypotheses, new_hypotheses])
+
     def update_evidence(
         self,
         hypotheses: Hypotheses,

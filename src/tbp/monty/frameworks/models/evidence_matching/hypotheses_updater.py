@@ -131,6 +131,28 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
         """
         ...
 
+    def add_hypotheses(
+        self,
+        hypotheses: Hypotheses,
+        new_hypotheses: Hypotheses,
+        graph_id: str,
+    ) -> Hypotheses:
+        """Append externally spawned hypotheses (e.g. offspring) to a graph's space.
+
+        Implementations that track per-hypothesis metadata (such as slope trackers)
+        must register ``new_hypotheses`` so internal state stays synchronized with
+        the returned ``Hypotheses``.
+
+        Args:
+            hypotheses: Existing hypothesis space for ``graph_id``.
+            new_hypotheses: Newly generated hypotheses to append.
+            graph_id: Identifier of the graph being updated.
+
+        Returns:
+            Combined hypothesis space with ``new_hypotheses`` appended.
+        """
+        ...
+
 
 class DefaultHypothesesUpdater(HypothesesUpdater):
     def __init__(
@@ -271,6 +293,23 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
             )
             self._null_warning_logged = True
         return hypotheses, {"mlh_prediction_error": None}
+
+    def add_hypotheses(
+        self,
+        hypotheses: Hypotheses,
+        new_hypotheses: Hypotheses,
+        graph_id: str,  # noqa: ARG002
+    ) -> Hypotheses:
+        """Append externally spawned hypotheses to the existing hypothesis space.
+
+        Returns:
+            Combined hypothesis space with ``new_hypotheses`` appended.
+        """
+        if new_hypotheses.count == 0:
+            return hypotheses
+        if hypotheses.count == 0:
+            return new_hypotheses
+        return Hypotheses.concatenate([hypotheses, new_hypotheses])
 
     def displace_hypotheses(
         self,

@@ -89,6 +89,30 @@ class EvidenceSlopeTracker:
         self._evidence_buffer = np.vstack((self._evidence_buffer, new_data))
         self._hyp_age = np.concatenate((self._hyp_age, new_age))
 
+    def add_hyp_with_initial_evidence(
+        self, initial_evidence: npt.NDArray[np.float64]
+    ) -> None:
+        """Adds new hypotheses seeded with current-step evidence.
+
+        Used when hypotheses are appended after ``update()`` has already run for the
+        current step (e.g. offspring hypotheses spawned after goal generation). Each
+        new hypothesis receives NaN in prior window slots, ``initial_evidence`` in
+        the latest slot, and age 1 — matching hypotheses added and updated on the
+        same step.
+
+        Args:
+            initial_evidence: 1D array of initial evidence values, shape (N,).
+        """
+        num_new_hyp = initial_evidence.shape[0]
+        if num_new_hyp == 0:
+            return
+        new_data = np.full((num_new_hyp, self._window_size), np.nan)
+        new_data[:, -1] = initial_evidence
+        new_age = np.ones(num_new_hyp, dtype=int)
+
+        self._evidence_buffer = np.vstack((self._evidence_buffer, new_data))
+        self._hyp_age = np.concatenate((self._hyp_age, new_age))
+
     def hyp_ages(self) -> npt.NDArray[np.int_]:
         """Returns the ages of all hypotheses."""
         return self._hyp_age
