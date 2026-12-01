@@ -232,8 +232,53 @@ def _write_obj(
 
 
 def _write_texture(path: Path, size: int = 256) -> None:
-    """Create a uniform grey texture shared identically by cup and mug."""
-    rgb = np.full((size, size, 3), 175, dtype=np.uint8)
+    """Create a desaturated CMB-like smooth greyscale texture shared by cup and mug.
+
+    A band-limited periodic Gaussian random field on the cylindrical body plus
+    smooth bright/dark regional "hot spots" breaks 360-degree yaw symmetry using
+    luminance alone (zero saturation), while remaining 100% identical across the
+    shared body of ``cup`` and ``mug``.
+    """
+    rng = np.random.default_rng(42)
+    n_u = round(size * 0.8)
+    white = rng.standard_normal((size, n_u))
+    spec = np.fft.rfft2(white)
+    ky = np.fft.fftfreq(size)[:, None] * size
+    kx = np.fft.rfftfreq(n_u)[None, :] * n_u
+    k = np.sqrt((kx * 1.0) ** 2 + (ky * 2.0) ** 2)
+    power = np.exp(-0.5 * ((k - 3.8) / 1.8) ** 2) + 0.4 * np.exp(
+        -0.5 * ((k - 1.8) / 1.0) ** 2
+    )
+    power[0, 0] = 0.0
+    body_field = np.fft.irfft2(spec * power, s=(size, n_u))
+    body_field = 0.45 * (body_field - body_field.mean()) / (body_field.std() + 1e-8)
+
+    u_body = np.linspace(0.0, 1.0, n_u, endpoint=False)[None, :]
+    v_body = np.linspace(1.0, 0.0, size)[:, None]
+    theta = 2.0 * np.pi * u_body
+
+    # Smooth regional hot (+) and cold (-) spots wrapped cleanly in azimuth
+    spots = [
+        (1.35, 0.58, 0.42, 0.16, +2.4),
+        (1.85, 0.38, 0.42, 0.16, -2.4),
+        (3.15, 0.62, 0.55, 0.20, +1.5),
+        (4.55, 0.42, 0.55, 0.22, -1.6),
+        (5.70, 0.65, 0.50, 0.18, +1.2),
+        (0.45, 0.30, 0.45, 0.18, -1.3),
+    ]
+    for th0, v0, s_th, s_v, amp in spots:
+        dth = np.arctan2(np.sin(theta - th0), np.cos(theta - th0))
+        dv = v_body - v0
+        body_field += amp * np.exp(-0.5 * ((dth / s_th) ** 2 + (dv / s_v) ** 2))
+
+    f_min, f_max = float(body_field.min()), float(body_field.max())
+    norm = (body_field - f_min) / max(f_max - f_min, 1e-6)
+    lum = np.full((size, size), 155, dtype=np.uint8)
+    lum[:, :n_u] = (18.0 + 228.0 * norm).astype(np.uint8)
+    # Periodic seam padding past u=0.8 prevents bilinear wrap bleed
+    lum[:, n_u : n_u + 4] = lum[:, 0:4]
+
+    rgb = np.stack([lum, lum, lum], axis=-1)
     Image.fromarray(rgb, mode="RGB").save(path)
 
 
@@ -404,13 +449,13 @@ def _make_monty(
             max_match_distance=0.01,
             tolerances={
                 "patch": {
-                    "hsv": np.array([0.1, 0.2, 0.2]),
+                    "hsv": np.array([0.1, 0.2, 0.10]),
                     "principal_curvatures_log": np.ones(2),
                 }
             },
             feature_weights={
                 "patch": {
-                    "hsv": np.array([2.0, 0.5, 0.5]),
+                    "hsv": np.array([0.0, 0.0, 4.0]),
                     "pose_vectors": np.ones(3),
                     "principal_curvatures_log": np.ones(2),
                 }
@@ -725,6 +770,10 @@ def _run_eval_episode(
     ev_mug: list[float] = []
     cnt_cup: list[int] = []
     cnt_mug: list[int] = []
+    null_culled_cup: list[int] = []
+    null_culled_mug: list[int] = []
+    null_tapered_cup: list[int] = []
+    null_tapered_mug: list[int] = []
     null_step_indices: list[int] = []
     jump_step_indices: list[int] = []
     sensed_locs: list[np.ndarray] = []
@@ -744,7 +793,6 @@ def _run_eval_episode(
                 and not monty.is_motor_only_step
                 and isinstance(attention, DefaultAttentionSystem)
                 and not attention._grid.top_down_voxels().empty
-                and first_null_snapshot is None
                 and "cup" in lm._hypotheses
                 and "mug" in lm._hypotheses
             ):
@@ -809,6 +857,10 @@ def _run_eval_episode(
                         lm._hypotheses["mug"].count if "mug" in lm._hypotheses else 0
                     )
 
+                    step_culled_c = 0
+                    step_culled_m = 0
+                    step_tapered_c = 0
+                    step_tapered_m = 0
                     if (
                         had_td_voxel
                         and is_null
@@ -838,27 +890,36 @@ def _run_eval_episode(
                             & (dists_by_obj[k] < lm.max_match_distance)
                             for k in ("cup", "mug")
                         }
-                        agent_state = prop[AgentID("agent_id_0")]
-                        cam_pos = np.asarray(agent_state.position, dtype=np.float64)
-                        q = agent_state.rotation
-                        cam_rot = Rotation.from_quat(np.array([q.w, q.x, q.y, q.z]))
-                        cam_forward = cam_rot.apply(np.array([0.0, 0.0, -1.0]))
-                        first_null_snapshot = {
-                            "step_idx": step_idx,
-                            "null_loc": att_sm.location.copy(),
-                            "voxel_size": voxel_size,
-                            "cam_pos": cam_pos,
-                            "cam_forward": cam_forward,
-                            "raw_on_object": bool(raw_sm.get_on_object())
-                            if raw_sm is not None
-                            else False,
-                            "displaced": displaced,
-                            "cull_mask": cull_mask,
-                            "taper_mask": taper_mask,
-                            "vf_rgb": obs[AgentID("agent_id_0")][
-                                SensorID("view_finder")
-                            ]["rgba"][:, :, :3].copy(),
-                        }
+                        step_culled_c = int(np.sum(cull_mask["cup"]))
+                        step_culled_m = int(np.sum(cull_mask["mug"]))
+                        step_tapered_c = int(np.sum(taper_mask["cup"]))
+                        step_tapered_m = int(np.sum(taper_mask["mug"]))
+                        if first_null_snapshot is None:
+                            agent_state = prop[AgentID("agent_id_0")]
+                            cam_pos = np.asarray(agent_state.position, dtype=np.float64)
+                            q = agent_state.rotation
+                            cam_rot = Rotation.from_quat(np.array([q.w, q.x, q.y, q.z]))
+                            cam_forward = cam_rot.apply(np.array([0.0, 0.0, -1.0]))
+                            first_null_snapshot = {
+                                "step_idx": step_idx,
+                                "null_loc": att_sm.location.copy(),
+                                "voxel_size": voxel_size,
+                                "cam_pos": cam_pos,
+                                "cam_forward": cam_forward,
+                                "raw_on_object": bool(raw_sm.get_on_object())
+                                if raw_sm is not None
+                                else False,
+                                "displaced": displaced,
+                                "cull_mask": cull_mask,
+                                "taper_mask": taper_mask,
+                                "vf_rgb": obs[AgentID("agent_id_0")][
+                                    SensorID("view_finder")
+                                ]["rgba"][:, :, :3].copy(),
+                            }
+                    null_culled_cup.append(step_culled_c)
+                    null_culled_mug.append(step_culled_m)
+                    null_tapered_cup.append(step_tapered_c)
+                    null_tapered_mug.append(step_tapered_m)
 
                     lm.update_terminal_condition()
                     if lm.terminal_state == "match" and recognized_at_step is None:
@@ -877,6 +938,10 @@ def _run_eval_episode(
         "ev_mug": ev_mug,
         "cnt_cup": cnt_cup,
         "cnt_mug": cnt_mug,
+        "null_culled_cup": null_culled_cup,
+        "null_culled_mug": null_culled_mug,
+        "null_tapered_cup": null_tapered_cup,
+        "null_tapered_mug": null_tapered_mug,
         "null_step_indices": null_step_indices,
         "jump_step_indices": jump_step_indices,
         "sensed_locs": np.array(sensed_locs) if sensed_locs else np.empty((0, 3)),
@@ -915,7 +980,7 @@ def plot_cup_vs_mug(
     ax_objs.imshow(combined_rgb)
     ax_objs.set_title(
         "3D MuJoCo Objects: Cup (left) vs. Mug (right)\n"
-        "(Uniform grey; identical body, mug adds +X handle)",
+        "(Shared CMB-like greyscale body; mug adds +X handle)",
         fontsize=10,
         fontweight="bold",
     )
@@ -1053,31 +1118,28 @@ def plot_cup_vs_mug(
     ax_side.grid(visible=True, alpha=0.25)
     ax_side.legend(loc="lower left", fontsize=6.5, framealpha=0.92, ncol=2)
 
-    # --- Top-Right: 3D Learned Models + Displaced Hypotheses (Isotropic 1:1:1!) ---
-    ax3d = fig.add_subplot(gs[0, 2], projection="3d")
-    x_shift = 75.0  # mm offset for side-by-side cup (left) and mug (right)
-    cup_plot = cup_mm.copy()
-    cup_plot[:, 0] -= x_shift
-    mug_plot = mug_mm.copy()
-    mug_plot[:, 0] += x_shift
+    # --- Top-Right: Two Side-by-Side Orthographic Equal-Cube 3D Graphs ---
+    gs_3d = gs[0, 2].subgridspec(1, 2, wspace=0.05)
+    ax3d_cup = fig.add_subplot(gs_3d[0, 0], projection="3d")
+    ax3d_mug = fig.add_subplot(gs_3d[0, 1], projection="3d")
 
-    ax3d.scatter(
-        cup_plot[:, 0],
-        cup_plot[:, 2],
-        cup_plot[:, 1],
-        s=9,
-        alpha=0.35,
+    ax3d_cup.scatter(
+        cup_mm[:, 0],
+        cup_mm[:, 2],
+        cup_mm[:, 1],
+        s=10,
+        alpha=0.38,
         color=TBP_BLUE,
-        label="Learned 'cup' graph",
+        label="Cup graph",
     )
-    ax3d.scatter(
-        mug_plot[:, 0],
-        mug_plot[:, 2],
-        mug_plot[:, 1],
-        s=9,
-        alpha=0.35,
+    ax3d_mug.scatter(
+        mug_mm[:, 0],
+        mug_mm[:, 2],
+        mug_mm[:, 1],
+        s=10,
+        alpha=0.38,
         color=TBP_GOLD,
-        label="Learned 'mug' graph",
+        label="Mug graph",
     )
     if snap is not None:
         cup_disp = (snap["displaced"]["cup"].locations - obj_origin) * 1000.0
@@ -1085,68 +1147,66 @@ def plot_cup_vs_mug(
         mug_disp = (snap["displaced"]["mug"].locations - obj_origin) * 1000.0
         mug_cull = snap["cull_mask"]["mug"]
         mug_taper = snap["taper_mask"]["mug"]
-        near_cup = np.linalg.norm(cup_disp, axis=1) < 120.0
-        near_mug = np.linalg.norm(mug_disp, axis=1) < 120.0
+        near_cup = np.linalg.norm(cup_disp, axis=1) < 100.0
+        near_mug = np.linalg.norm(mug_disp, axis=1) < 100.0
 
         if np.any(near_cup & ~cup_cull):
             pts = cup_disp[near_cup & ~cup_cull]
-            ax3d.scatter(
-                pts[:, 0] - x_shift,
+            ax3d_cup.scatter(
+                pts[:, 0],
                 pts[:, 2],
                 pts[:, 1],
-                s=18,
+                s=14,
                 color=TBP_GREEN,
-                alpha=0.55,
-                label="Clamped cup hyps",
+                alpha=0.45,
+                label="Clamped",
             )
         if np.any(near_mug & mug_taper):
             pts = mug_disp[near_mug & mug_taper]
-            ax3d.scatter(
-                pts[:, 0] + x_shift,
+            ax3d_mug.scatter(
+                pts[:, 0],
                 pts[:, 2],
                 pts[:, 1],
-                s=36,
+                s=34,
                 marker="^",
                 color=TBP_PURPLE,
                 alpha=0.9,
-                label="Tapered mug (5-10 mm)",
+                label="Tapered (5-10mm)",
                 zorder=4,
             )
         if np.any(near_mug & mug_cull):
             pts = mug_disp[near_mug & mug_cull]
-            ax3d.scatter(
-                pts[:, 0] + x_shift,
+            ax3d_mug.scatter(
+                pts[:, 0],
                 pts[:, 2],
                 pts[:, 1],
-                s=52,
+                s=48,
                 marker="X",
                 color=TBP_PINK,
-                label="Culled mug (<=5 mm)",
+                label="Culled (<=5mm)",
                 zorder=5,
             )
 
-    # Enforce true 1:1:1 millimeter aspect ratio so objects are never stretched!
-    x_lim = (-130.0, 175.0)
-    z_lim = (-70.0, 70.0)
-    y_lim = (-75.0, 75.0)
-    ax3d.set_xlim(*x_lim)
-    ax3d.set_ylim(*z_lim)
-    ax3d.set_zlim(*y_lim)
-    ax3d.set_yticks([-50, 0, 50])
-    ax3d.set_zticks([-50, 0, 50])
-    ax3d.set_box_aspect(
-        (x_lim[1] - x_lim[0], z_lim[1] - z_lim[0], y_lim[1] - y_lim[0])
-    )
-    ax3d.set_xlabel("X (mm)", fontsize=8.5)
-    ax3d.set_ylabel("Z (mm)", fontsize=8.5)
-    ax3d.set_zlabel("Y up (mm)", fontsize=8.5)
-    ax3d.set_title(
-        "Learned 3D Graphs & Two-Zone Null Rule\n(Isotropic 1:1:1 mm scale)",
-        fontsize=10,
-        fontweight="bold",
-    )
-    ax3d.legend(loc="upper left", fontsize=7.2)
-    ax3d.view_init(elev=18, azim=-62)
+    # Exact equal-span 170x170x170 mm cube + orthographic projection => true 1:1:1!
+    for ax3, title in (
+        (ax3d_cup, "Cup Model (Clamped)"),
+        (ax3d_mug, "Mug Model (Handle Culled)"),
+    ):
+        ax3.set_proj_type("ortho")
+        ax3.set_xlim(-75.0, 95.0)
+        ax3.set_ylim(-85.0, 85.0)
+        ax3.set_zlim(-85.0, 85.0)
+        ax3.set_box_aspect((1.0, 1.0, 1.0))
+        ax3.set_xticks([-50, 0, 50])
+        ax3.set_yticks([-50, 0, 50])
+        ax3.set_zticks([-50, 0, 50])
+        ax3.tick_params(labelsize=7)
+        ax3.set_xlabel("X", fontsize=8, labelpad=-2)
+        ax3.set_ylabel("Z", fontsize=8, labelpad=-2)
+        ax3.set_zlabel("Y", fontsize=8, labelpad=-2)
+        ax3.set_title(title, fontsize=9, fontweight="bold")
+        ax3.legend(loc="upper left", fontsize=6.8)
+        ax3.view_init(elev=18, azim=-60)
 
     # --- Bottom-Left: Baseline Evidence Curve (steps 0..20) ---
     ax_base = fig.add_subplot(gs[1, 0])
@@ -1212,12 +1272,33 @@ def plot_cup_vs_mug(
         color=TBP_GOLD,
         label="mug (with handle)",
     )
+    # Shade evidence separation from first null step onward
+    if null_obs["null_step_indices"]:
+        ns0 = null_obs["null_step_indices"][0]
+        ax_null.fill_between(
+            steps_n[ns0:],
+            null_obs["ev_mug"][ns0:],
+            null_obs["ev_cup"][ns0:],
+            color=TBP_BLUE,
+            alpha=0.12,
+        )
+        final_gap = null_obs["ev_cup"][-1] - null_obs["ev_mug"][-1]
+        ax_null.annotate(
+            f"gap = +{final_gap:.2f}",
+            xy=(steps_n[-1], 0.5 * (null_obs["ev_cup"][-1] + null_obs["ev_mug"][-1])),
+            xytext=(steps_n[-1] - 4.4, null_obs["ev_mug"][-1] - 7.5),
+            fontsize=8.5,
+            fontweight="bold",
+            color=TBP_BLUE,
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none", "pad": 1.5},
+            arrowprops={"arrowstyle": "->", "color": TBP_BLUE, "lw": 1.2},
+        )
     ax_null.set_xlim(0, 20)
     ax_null.set_xlabel("Matching Step")
     ax_null.set_ylabel("Max (MLH) Evidence")
     ax_null.set_title(
         f"With Top-Down Null Observations\n"
-        f"Evidence gap opens at step {null_obs['null_step_indices']} "
+        f"Mug MLH culled at step {null_obs['null_step_indices']} "
         f"(MLH={null_obs['mlh']})",
         fontsize=10,
         fontweight="bold",
@@ -1225,50 +1306,93 @@ def plot_cup_vs_mug(
     ax_null.grid(visible=True, alpha=0.3)
     ax_null.legend(loc="upper left", fontsize=8.5)
 
-    # --- Bottom-Right: Hypothesis Counts Under Null Observations (steps 0..20) ---
-    ax_cnt = fig.add_subplot(gs[1, 2])
+    # --- Bottom-Right: Null Culling Breakdown + Active Hypotheses (2 rows) ---
+    gs_cnt = gs[1, 2].subgridspec(2, 1, height_ratios=[1.0, 1.15], hspace=0.42)
+    ax_cull = fig.add_subplot(gs_cnt[0, 0])
+    ax_cnt = fig.add_subplot(gs_cnt[1, 0])
+
+    # Upper sub-panel: exact null-observation culling & tapering per step
+    c_cull = np.asarray(null_obs["null_culled_cup"], dtype=int)
+    m_cull = np.asarray(null_obs["null_culled_mug"], dtype=int)
+    c_tap = np.asarray(null_obs["null_tapered_cup"], dtype=int)
+    m_tap = np.asarray(null_obs["null_tapered_mug"], dtype=int)
+    for ns in null_obs["null_step_indices"]:
+        ax_cull.axvspan(ns - 0.45, ns + 0.45, color=TBP_PURPLE, alpha=0.14)
+    ax_cull.bar(
+        steps_n,
+        m_cull,
+        width=0.55,
+        color=TBP_PINK,
+        label=f"mug culled (<=5mm): {int(m_cull.sum())}",
+    )
+    ax_cull.bar(
+        steps_n,
+        m_tap,
+        width=0.55,
+        bottom=m_cull,
+        color=TBP_PURPLE,
+        alpha=0.85,
+        label=f"mug tapered (5-10mm): {int(m_tap.sum())}",
+    )
+    ax_cull.plot(
+        steps_n,
+        c_cull + c_tap,
+        color=TBP_BLUE,
+        linewidth=2.0,
+        marker="o",
+        markersize=3.5,
+        label=f"cup affected: {int(c_cull.sum() + c_tap.sum())}",
+    )
+    max_aff = max(int((m_cull + m_tap).max()), 10)
+    ax_cull.set_xlim(0, 20)
+    ax_cull.set_ylim(-2, max_aff * 1.28)
+    ax_cull.set_ylabel("Null-Affected\nHypotheses", fontsize=8.5)
+    ax_cull.set_title(
+        "Null-Observation Effect vs. Active Hypotheses\n"
+        "Only mug hypotheses are culled/tapered; cup = 0",
+        fontsize=10,
+        fontweight="bold",
+    )
+    ax_cull.grid(visible=True, alpha=0.3)
+    ax_cull.legend(loc="upper left", fontsize=7.5)
+
+    # Lower sub-panel: total active hypotheses (normal slope pruning + null cull)
     for i, ns in enumerate(null_obs["null_step_indices"]):
         ax_cnt.axvspan(
             ns - 0.35,
             ns + 0.35,
             color=TBP_PURPLE,
             alpha=0.16,
-            label="Null observation step" if i == 0 else None,
+            label="Null step" if i == 0 else None,
         )
     ax_cnt.plot(
         steps_n,
         null_obs["cnt_cup"],
         marker="o",
-        markersize=4.5,
-        linewidth=2.2,
+        markersize=3.5,
+        linewidth=2.0,
         color=TBP_BLUE,
-        label="cup hypotheses",
+        label="cup active (slope-pruned only)",
     )
     ax_cnt.plot(
         steps_n,
         null_obs["cnt_mug"],
         marker="s",
-        markersize=4.5,
-        linewidth=2.2,
+        markersize=3.5,
+        linewidth=2.0,
         linestyle="--",
         color=TBP_GOLD,
-        label="mug hypotheses",
+        label="mug active (slope + null-culled)",
     )
     ax_cnt.set_xlim(0, 20)
     ax_cnt.set_xlabel("Matching Step")
-    ax_cnt.set_ylabel("Active Hypothesis Count")
-    ax_cnt.set_title(
-        "Hypothesis Counts (With Null Observations)\n"
-        "Handle-predicting mug hypotheses culled at null step",
-        fontsize=10,
-        fontweight="bold",
-    )
+    ax_cnt.set_ylabel("Active Count", fontsize=8.5)
     ax_cnt.grid(visible=True, alpha=0.3)
-    ax_cnt.legend(loc="lower right", fontsize=8.5)
+    ax_cnt.legend(loc="lower left", fontsize=7.2)
 
     fig.suptitle(
         "3D MuJoCo Surface Agent: Null Observation Disambiguates "
-        "Uniform-Grey Cup vs. Mug at Missing Handle",
+        "Greyscale CMB-Textured Cup vs. Mug at Missing Handle",
         fontsize=13,
         fontweight="bold",
     )
