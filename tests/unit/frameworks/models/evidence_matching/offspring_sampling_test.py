@@ -244,8 +244,8 @@ class DifferenceOfGaussiansDistributionTest(TestCase):
         self.assertEqual(sampler.num_offspring, 50)
         self.assertEqual(sampler.rotation_sigma_outer_deg, 5.0)
         self.assertEqual(sampler.rotation_sigma_inner_deg, 1.0)
-        self.assertEqual(sampler.location_sigma_outer, 0.005)
-        self.assertEqual(sampler.location_sigma_inner, 0.001)
+        self.assertEqual(sampler.location_sigma_outer, 0.0025)
+        self.assertEqual(sampler.location_sigma_inner, 0.0005)
 
         rng = np.random.RandomState(42)
         mlh_loc = np.array([0.02, -0.01, 0.03])

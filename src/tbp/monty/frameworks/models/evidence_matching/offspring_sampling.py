@@ -328,17 +328,18 @@ class OffspringHypothesisSampler:
         rotation_sigma_inner_deg: Inner Gaussian std (degrees) controlling the
             central dip width for SO(3) perturbations. Defaults to ``1.0``.
         location_sigma_outer: Outer Gaussian std (meters) for 3D location
-            offsets in object coordinates. Defaults to ``0.005`` (5 mm).
+            offsets in object coordinates. Defaults to ``0.0025`` (2.5 mm).
         location_sigma_inner: Inner Gaussian std (meters) controlling the
-            central dip width for location offsets. Defaults to ``0.001`` (1 mm).
+            central dip width for location offsets. Defaults to ``0.0005``
+            (0.5 mm).
         dip_weight: Depth of the central dip in ``[0, 1]``. Defaults to ``1.0``.
     """
 
     num_offspring: int = 50
     rotation_sigma_outer_deg: float = 5.0
     rotation_sigma_inner_deg: float = 1.0
-    location_sigma_outer: float = 0.005
-    location_sigma_inner: float = 0.001
+    location_sigma_outer: float = 0.0025
+    location_sigma_inner: float = 0.0005
     dip_weight: float = 1.0
 
     def __post_init__(self) -> None:

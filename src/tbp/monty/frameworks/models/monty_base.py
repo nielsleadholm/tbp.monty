@@ -13,6 +13,8 @@ import copy
 import logging
 from collections.abc import Sequence
 
+import numpy as np
+
 from tbp.monty import telemetry
 from tbp.monty.attention.attention_system import (
     AttentionSystem,
@@ -167,6 +169,7 @@ class MontyBase(Monty):
         proprioceptive_state: ProprioceptiveState,
     ) -> None:
         sensor_module_outputs = []
+        sensor_positions: dict[str, np.ndarray] = {}
         for sensor_module in self.sensor_modules:
             raw_obs = self.get_observations(
                 observations, sensor_module.sensor_module_id
@@ -180,6 +183,14 @@ class MontyBase(Monty):
             sensor_module.update_state(agent_state)
             sm_output = sensor_module.step(ctx, raw_obs, self.is_motor_only_step)
             sensor_module_outputs.append(sm_output)
+            state = getattr(sensor_module, "state", None)
+            pos = getattr(state, "position", None)
+            if not isinstance(pos, (np.ndarray, list, tuple)):
+                pos = getattr(agent_state, "position", None)
+            if isinstance(pos, (np.ndarray, list, tuple)):
+                pos_arr = np.asarray(pos, dtype=np.float64)
+                if pos_arr.shape == (3,):
+                    sensor_positions[sensor_module.sensor_module_id] = pos_arr
         # Aggregate LM outputs here to be input to higher level LM at next step
         learning_module_outputs = []
         for learning_module in self.learning_modules:
@@ -190,7 +201,8 @@ class MontyBase(Monty):
             self._attended_percepts = list(sensor_module_outputs)
         else:
             self._attended_percepts = self._attention_system.attend(
-                sensor_module_outputs
+                sensor_module_outputs,
+                sensor_positions=sensor_positions or None,
             )
         # TODO: Maybe combine the two?
         self.learning_module_outputs = learning_module_outputs
@@ -237,9 +249,7 @@ class MontyBase(Monty):
             if self._attended_percepts is not None
             else self.sensor_module_outputs
         )
-        sensory_inputs_from_sms = [
-            sm_percepts[j] for j in self.sm_to_lm_matrix[lm_id]
-        ]
+        sensory_inputs_from_sms = [sm_percepts[j] for j in self.sm_to_lm_matrix[lm_id]]
         if self.lm_to_lm_matrix is not None:
             sensory_inputs_from_lms = [
                 self.learning_module_outputs[j] for j in self.lm_to_lm_matrix[lm_id]

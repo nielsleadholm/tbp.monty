@@ -227,3 +227,116 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         expected_center = (np.array(voxels[-1], dtype=np.float64) + 0.5) * voxel_size
         nptest.assert_allclose(result[0].location, expected_center)
         self.assertTrue(grid.top_down_voxels().empty)
+
+    def test_occluded_foreground_percept_suppresses_null_and_clears_tag(self) -> None:
+        # Target voxel (0, 0, 10) has center at (0.0025, 0.0025, 0.0525).
+        # Camera at (0.0025, 0.0025, 0.0) looks along +z toward the target (d=52.5mm).
+        # Foreground surface hits at z=0.030 (22.5mm in front of target, perp=0mm).
+        grid = VoxelGrid(
+            voxel_size=0.005,
+            voxels=[(0, 0, 10)],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
+        )
+        telemetry = DefaultAttentionSystemTelemetry()
+        percepts = [_sm_percept(np.array([0.0025, 0.0025, 0.030]), sender_id="patch")]
+        sensor_positions = {"patch": np.array([0.0025, 0.0025, 0.0])}
+
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, telemetry=telemetry, sensor_positions=sensor_positions
+        )
+
+        self.assertIsNone(result)
+        self.assertTrue(grid.top_down_voxels().empty)
+        events = telemetry.state_dict()["null_observations"]
+        self.assertEqual(len(events), 1)
+        self.assertFalse(events[0]["hit"])
+        self.assertTrue(events[0]["occluded"])
+
+    def test_background_percept_behind_goal_still_emits_null(self) -> None:
+        # Target center at z=0.0525; camera at z=0.0; ray passes through empty
+        # target voxel and hits a surface behind it at z=0.080 -> genuine null!
+        grid = VoxelGrid(
+            voxel_size=0.005,
+            voxels=[(0, 0, 10)],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
+        )
+        telemetry = DefaultAttentionSystemTelemetry()
+        percepts = [_sm_percept(np.array([0.0025, 0.0025, 0.080]), sender_id="patch")]
+        sensor_positions = {"patch": np.array([0.0025, 0.0025, 0.0])}
+
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, telemetry=telemetry, sensor_positions=sensor_positions
+        )
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertTrue(result[0].is_null())
+        events = telemetry.state_dict()["null_observations"]
+        self.assertFalse(events[0]["hit"])
+        self.assertFalse(events[0]["occluded"])
+
+    def test_lateral_foreground_percept_outside_corridor_still_emits_null(
+        self,
+    ) -> None:
+        # Peripheral SM hits closer in z (z=0.030), but 30 mm off-axis (> 1.5*5mm).
+        # Does NOT occlude line of sight to the target -> still a genuine null!
+        grid = VoxelGrid(
+            voxel_size=0.005,
+            voxels=[(0, 0, 10)],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
+        )
+        telemetry = DefaultAttentionSystemTelemetry()
+        percepts = [
+            _sm_percept(
+                np.array([0.0025, 0.0025, 0.0525]),
+                on_object=False,
+                process_features_in_lm=False,
+                sender_id="patch",
+            ),
+            _sm_percept(
+                np.array([0.0325, 0.0025, 0.030]),
+                on_object=True,
+                sender_id="patch_periph_0",
+            ),
+        ]
+        cam = np.array([0.0025, 0.0025, 0.0])
+        sensor_positions = {"patch": cam, "patch_periph_0": cam}
+
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, telemetry=telemetry, sensor_positions=sensor_positions
+        )
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertTrue(all(m.is_null() for m in result))
+        events = telemetry.state_dict()["null_observations"]
+        self.assertFalse(events[0]["hit"])
+        self.assertFalse(events[0]["occluded"])
+
+    def test_off_object_percept_in_front_of_goal_is_not_occlusion(self) -> None:
+        grid = VoxelGrid(
+            voxel_size=0.005,
+            voxels=[(0, 0, 10)],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
+        )
+        percepts = [
+            _sm_percept(
+                np.array([0.0025, 0.0025, 0.030]),
+                on_object=False,
+                process_features_in_lm=False,
+                sender_id="patch",
+            )
+        ]
+        sensor_positions = {"patch": np.array([0.0025, 0.0025, 0.0])}
+
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, sensor_positions=sensor_positions
+        )
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertTrue(result[0].is_null())

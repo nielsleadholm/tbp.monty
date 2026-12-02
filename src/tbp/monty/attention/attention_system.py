@@ -9,10 +9,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import ClassVar, Protocol
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from tbp.monty.attention.decay import LinearWeightDecay, VoxelGridWeightDecay
@@ -43,7 +44,10 @@ class AttentionSystem(Protocol):
     ) -> list[Goal]: ...
 
     def attend(
-        self, percepts: Sequence[Message | None]
+        self,
+        percepts: Sequence[Message | None],
+        *,
+        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,
     ) -> list[Message | None]: ...
 
     def reset(self) -> None: ...
@@ -60,7 +64,10 @@ class NoopAttentionSystem(AttentionSystem):
         return list(goals)
 
     def attend(
-        self, percepts: Sequence[Message | None]
+        self,
+        percepts: Sequence[Message | None],
+        *,
+        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,  # noqa: ARG002
     ) -> list[Message | None]:
         return list(percepts)
 
@@ -138,22 +145,32 @@ class DefaultAttentionSystem(AttentionSystem):
         return self._goal_filter(self._grid, goals)
 
     def attend(
-        self, percepts: Sequence[Message | None]
+        self,
+        percepts: Sequence[Message | None],
+        *,
+        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,
     ) -> list[Message | None]:
         """Evaluate top-down expectations and filter sensory percepts.
 
         If the null observation policy triggers (an active top-down expectation
-        was missed), its NullMessages are returned directly. Otherwise, the
-        percept filter is applied.
+        was missed and not occluded), its NullMessages are returned directly.
+        Otherwise, the percept filter is applied.
 
         Args:
             percepts: Raw sensor-module percepts for the current step (may include
                 ``None`` entries from non-CMP sensor modules like view_finder).
+            sensor_positions: Optional mapping from sensor module ID to its 3D
+                world position, used for occlusion checks in the null policy.
 
         Returns:
             Percepts to deliver to the learning modules, preserving index alignment.
         """
-        nulls = self._null_policy(self._grid, percepts, telemetry=self._telemetry)
+        nulls = self._null_policy(
+            self._grid,
+            percepts,
+            telemetry=self._telemetry,
+            sensor_positions=sensor_positions,
+        )
         if nulls is not None:
             return nulls
         filtered = self._percept_filter(self._grid, percepts)

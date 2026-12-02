@@ -72,8 +72,8 @@ def plot_offspring_distribution(
     num_mc_samples: int = 25_000,
     rot_sigma_outer_deg: float = 5.0,
     rot_sigma_inner_deg: float = 1.0,
-    loc_sigma_outer: float = 0.005,
-    loc_sigma_inner: float = 0.001,
+    loc_sigma_outer: float = 0.0025,
+    loc_sigma_inner: float = 0.0005,
     dip_weight: float = 1.0,
     seed: int = 42,
     output_dir: Path = Path("tools/null_observation_demo/output"),
@@ -511,8 +511,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--num-mc-samples", type=int, default=25_000)
     parser.add_argument("--rot-sigma-outer", type=float, default=5.0)
     parser.add_argument("--rot-sigma-inner", type=float, default=1.0)
-    parser.add_argument("--loc-sigma-outer", type=float, default=0.005)
-    parser.add_argument("--loc-sigma-inner", type=float, default=0.001)
+    parser.add_argument("--loc-sigma-outer", type=float, default=0.0025)
+    parser.add_argument("--loc-sigma-inner", type=float, default=0.0005)
     parser.add_argument("--dip-weight", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(

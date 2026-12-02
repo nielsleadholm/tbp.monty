@@ -122,7 +122,9 @@ class MontyBasePrivateTest(unittest.TestCase):
         prop = {"agent_id_0": MagicMock()}
         self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
 
-        self.attention_system.attend.assert_called_once_with([raw_sm1, raw_sm2])
+        self.attention_system.attend.assert_called_once_with(
+            [raw_sm1, raw_sm2], sensor_positions=None
+        )
         # Raw SM outputs are preserved for the motor system.
         self.assertEqual(self.monty_base.sensor_module_outputs, [raw_sm1, raw_sm2])
         # LM inputs come from _attended_percepts (the NullMessages).
@@ -229,4 +231,54 @@ class MontyBasePrivateTest(unittest.TestCase):
         self.assertEqual(len(lm0_inputs), 1)
         self.assertFalse(is_null_observation_step(lm0_inputs))
         self.assertTrue(is_location_only_step(lm0_inputs))
+        self.assertTrue(attention._grid.top_down_voxels().empty)
+
+    def test_occluded_top_down_goal_passes_foreground_percept_to_lm(self) -> None:
+        attention = DefaultAttentionSystem(
+            voxel_size=0.005,
+            null_observation_policy=TopDownNullObservationPolicy(),
+        )
+        goal_loc = np.array([[0.0125, 0.0225, 0.0525]])
+        attention.step(
+            [],
+            [
+                AttentionRegion.gaussian_like(
+                    goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
+                )
+            ],
+        )
+
+        # Camera at z=0.0 looks toward goal at z=0.0525, but hits an occluding
+        # surface in front of the goal at z=0.030 along the same ray.
+        fg_percept = Message(
+            location=np.array([0.0125, 0.0225, 0.030]),
+            morphological_features={
+                "pose_vectors": SurfacePoseVectors(np.eye(3)),
+                "pose_fully_defined": True,
+                "on_object": 1.0,
+            },
+            non_morphological_features={},
+            confidence=1.0,
+            pass_message=True,
+            sender_id="sm1",
+            sender_type="SM",
+            process_features_in_lm=True,
+        )
+        self.sm1.state = MagicMock()
+        self.sm1.state.position = np.array([0.0125, 0.0225, 0.0])
+        self.sm1.step.return_value = fg_percept
+        self.sm2.step.return_value = None
+        self.monty_base._attention_system = attention
+        self.monty_base.motor_system.motor_only_step = False
+        self.monty_base.sm_to_lm_matrix = [[0], [], []]
+        self.monty_base.lm_to_lm_matrix = None
+
+        obs = {"agent_id_0": {"sm1": {}, "sm2": {}}}
+        prop = {"agent_id_0": MagicMock()}
+        self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
+
+        lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
+        self.assertEqual(len(lm0_inputs), 1)
+        self.assertFalse(is_null_observation_step(lm0_inputs))
+        self.assertEqual(lm0_inputs[0], fg_percept)
         self.assertTrue(attention._grid.top_down_voxels().empty)
