@@ -26,6 +26,7 @@ from omegaconf import DictConfig
 from tbp.monty.cmp import Message
 from tbp.monty.context import RuntimeContext
 from tbp.monty.experiment.primary_target import PrimaryTarget
+from tbp.monty.experiment.recognition_strategy import StepType
 from tbp.monty.frameworks.actions.actions import Action
 from tbp.monty.frameworks.experiments.mode import ExperimentMode
 from tbp.monty.frameworks.models.feature_location_matching import FeatureGraphLM
@@ -149,7 +150,7 @@ class GraphLearningTest(BaseGraphTest):
             exp.experiment_mode = ExperimentMode.TRAIN
             exp.model.set_experiment_mode(exp.experiment_mode)
             exp.pre_epoch()
-            exp.run_episode()
+            exp.try_run_episode()
 
     def test_right_data_in_buffer(self) -> None:
         exp = instantiate_experiment(self.base_cfg.experiment)
@@ -209,7 +210,7 @@ class GraphLearningTest(BaseGraphTest):
             exp.experiment_mode = ExperimentMode.EVAL
             exp.model.set_experiment_mode(exp.experiment_mode)
             exp.pre_epoch()
-            exp.run_episode()
+            exp.try_run_episode()
 
     def test_can_run_eval_episode_with_surface_agent(self) -> None:
         exp = instantiate_experiment(self.surface_agent_eval_cfg.experiment)
@@ -217,7 +218,7 @@ class GraphLearningTest(BaseGraphTest):
             exp.experiment_mode = ExperimentMode.EVAL
             exp.model.set_experiment_mode(exp.experiment_mode)
             exp.pre_epoch()
-            exp.run_episode()
+            exp.try_run_episode()
 
     def test_can_run_ppf_experiment(self) -> None:
         exp = instantiate_experiment(self.ppf_pred_cfg.experiment)
@@ -352,7 +353,7 @@ class GraphLearningTest(BaseGraphTest):
                         exp.model.learning_modules[0].tolerances["patch"][
                             "principal_curvatures_log"
                         ] = [10, 10]
-                exp.run_episode()
+                exp.try_run_episode()
                 if e % 2 == 1:
                     exp.post_epoch()
 
@@ -978,12 +979,15 @@ class GraphLearningTest(BaseGraphTest):
                     monty._vote()
                     monty._pass_goals()
                     exp._recognition_ctx.step += 1
+                    step_type = StepType(exp.model.step_type)
                     if exp._should_update_step_counter():
-                        if monty.is_exploring:
+                        if step_type is StepType.EXPLORING:
                             exp._recognition_ctx.exploring_steps += 1
                         else:
                             exp._recognition_ctx.matching_steps += 1
-                    result = exp._recognition_strategy(exp._recognition_ctx, monty)
+                    result = exp._recognition_strategy(
+                        exp._recognition_ctx, exp.model.learning_modules, step_type
+                    )
                     if result.start_exploring:
                         monty.switch_to_exploratory_step()
                     if result.time_out_lms:

@@ -34,7 +34,6 @@ from tbp.monty.cmp import (
 from tbp.monty.frameworks.actions.actions import Action, ActionJSONEncoder
 from tbp.monty.frameworks.utils.dataclass_utils import is_dataclass_instance
 from tbp.monty.geometry import (
-    GazeDirection,
     OrientationMatrix,
     Rotation,
     SurfaceNormal,
@@ -54,6 +53,8 @@ class FeatureAtLocationBuffer:
     location buffer is also used to calculate displacements.
     """
 
+    pose_vector_types: dict[str, type[SurfacePoseVectors | OrientationMatrix]]
+
     def __init__(self):
         """Initialize buffer dicts for locations, features, displacements and stats."""
         self.locations = np.empty((0, 3))
@@ -65,6 +66,7 @@ class FeatureAtLocationBuffer:
         self.displacements = {}
 
         self.channel_sender_types = {}
+        self.pose_vector_types = {}
 
         self.stats = {
             "detected_path": None,
@@ -389,13 +391,8 @@ class FeatureAtLocationBuffer:
         """
         return len(self.on_object)
 
-    def get_num_matching_steps(self):
-        """Return number of matching steps performed by this LM since episode start.
-
-        Returns:
-            The number of matching steps performed by this LM since episode start.
-        """
-        # TODO: rename, this is including exploration steps
+    def get_num_processed_steps(self):
+        """Returns the number of steps LM has processed input since episode start."""
         return np.sum(self.stats["lm_processed_steps"])
 
     def get_num_goals_generated(self):
@@ -422,20 +419,11 @@ class FeatureAtLocationBuffer:
         if self.get_num_goals_generated() == 0:
             # No previous jumps attempted, so this is just the number
             # of Monty matching steps that have taken place in the episode
-            return self.get_num_matching_steps()
+            return self.get_num_processed_steps()
 
         return (
-            self.get_num_matching_steps()
+            self.get_num_processed_steps()
             - self.get_matching_step_when_output_goal_set()
-        )
-
-    def get_infos_for_graph_update(self):
-        """Return all stored infos required to update a graph in memory."""
-        return dict(
-            locations=self.get_all_locations_on_object(),
-            features=self.get_all_features_on_object(),
-            object_location_rel_body=self.stats["detected_location_rel_body"],
-            location_rel_model=self.stats["detected_location_on_model"],
         )
 
     def get_first_sensory_input_channel(self):
@@ -468,7 +456,7 @@ class FeatureAtLocationBuffer:
         """Update self.stats with the individual LMs terminal state."""
         # Only log first time terminal condition is met
         if self.stats["individual_ts_reached_at_step"] is None:
-            self.stats["individual_ts_reached_at_step"] = self.get_num_matching_steps()
+            self.stats["individual_ts_reached_at_step"] = self.get_num_processed_steps()
             self.stats["individual_ts_object"] = object_id
             self.stats["individual_ts_pose"] = pose
             self.stats["individual_ts_rot"] = self.stats["detected_rotation_quat"]
@@ -492,20 +480,26 @@ class FeatureAtLocationBuffer:
             input_channel: Input channel from which the feature was received.
             attr_name: Name of the feature.
             attr_value: Value of the feature.
+
+        Raises:
+            TypeError: If the attribute value is SurfaceNormal.
         """
-        if isinstance(attr_value, (int, float, bool)):
-            attr_shape = 1
-        else:
-            if isinstance(attr_value, np.ndarray):
+        match attr_value:
+            case int() | float() | bool():
+                attr_shape = 1
+            case np.ndarray():
                 # Store all features as flat list so we can easily concatenate them and
                 # perform matrix operations on them.
                 attr_value = attr_value.flatten()
-            elif isinstance(
-                attr_value,
-                (SurfacePoseVectors, SurfaceNormal, OrientationMatrix, GazeDirection),
-            ):
-                attr_value = attr_value.value.flatten()
-            attr_shape = len(attr_value)
+                attr_shape = len(attr_value)
+            case SurfacePoseVectors() | OrientationMatrix():
+                self.pose_vector_types[input_channel] = type(attr_value)
+                attr_value = attr_value.flatten()
+                attr_shape = len(attr_value)
+            case SurfaceNormal():
+                raise TypeError("SurfaceNormal is not supported as a buffer feature.")
+            case _:
+                attr_shape = len(attr_value)
 
         if attr_name not in self.features[input_channel]:
             # If the feature is not stored in buffer yet (i.e. when
