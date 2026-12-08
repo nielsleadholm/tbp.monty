@@ -12,8 +12,6 @@ transform:
       - patch_periph_3
       - patch_periph_4
       - patch_periph_5
-      - patch_periph_6
-      - patch_periph_7
     resolutions:
       - [64, 64]
       - [64, 64]
@@ -23,9 +21,9 @@ transform:
       - [16, 16]
       - [16, 16]
       - [16, 16]
-      - [16, 16]
-      - [16, 16]
     world_coord: true
-    zooms: [10.0, 1.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
+    zooms: [10.0, 1.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
     get_all_points: true
     use_semantic_sensor: false
+    depth_clip_sensors: [0, 2, 3, 4, 5, 6, 7]
+    clip_value: 0.05

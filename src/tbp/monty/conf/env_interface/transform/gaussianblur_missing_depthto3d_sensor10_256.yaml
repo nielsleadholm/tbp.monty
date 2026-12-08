@@ -1,10 +1,17 @@
 # @package experiment.config.environment
 
 transform:
+  - _target_: tbp.monty.frameworks.environment_utils.transforms.GaussianBlurRGB
+    agent_id: agent_id_0
+    sigma: 5
+    sensor_ids:
+      - patch_1
   - _target_: tbp.monty.frameworks.environment_utils.transforms.DepthTo3DLocations
     agent_id: agent_id_0
     sensor_ids:
-      - patch
+      - patch_0
+      - patch_1
+      - patch_2
       - view_finder
       - patch_periph_0
       - patch_periph_1
@@ -12,13 +19,11 @@ transform:
       - patch_periph_3
       - patch_periph_4
       - patch_periph_5
-      - patch_periph_6
-      - patch_periph_7
     resolutions:
       - [64, 64]
       - [64, 64]
-      - [16, 16]
-      - [16, 16]
+      - [64, 64]
+      - [256, 256]
       - [16, 16]
       - [16, 16]
       - [16, 16]
@@ -26,8 +31,6 @@ transform:
       - [16, 16]
       - [16, 16]
     world_coord: true
-    zooms: [10.0, 1.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
+    zooms: [10.0, 30.0, 5.0, 1.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
     get_all_points: true
     use_semantic_sensor: false
-    depth_clip_sensors: [0, 2, 3, 4, 5, 6, 7, 8, 9]
-    clip_value: 0.05

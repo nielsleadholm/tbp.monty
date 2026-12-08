@@ -4,13 +4,13 @@ defaults:
   - /monty: evidencegraph
   - /monty/motor_system_config: distant_5
   - /monty/learning_module: evidence_1lm_nn10
-  - /monty/sensor_module: camera_dist_noise_raw1_salience_8periph
-  - /monty/connectivity: 1lm_1sm_8periph
+  - /monty/sensor_module: camera_dist_noise_raw1_salience_6periph
+  - /monty/connectivity: 1lm_1sm_6periph
   - /monty/attention_system: null_observations_no_goal_filter
-  - /environment: mujoco_ycb_dist_agent_9patch
+  - /environment: mujoco_ycb_dist_agent_7patch
   - /env_interface: eval_simobj_random
   - /env_interface/positioning_procedures_eval: getgoodview_viewfinder_patch
-  - /env_interface/transform: missing_depthto3d_sensor10_semantic0
+  - /env_interface/transform: missing_depthto3d_sensor8_semantic0
   - /termination: any1_any_mfgm_t3ecexp1000_t1000e500tot6000
   - /logging: basic_warning_wandb_monty_runs
 

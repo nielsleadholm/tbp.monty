@@ -9,8 +9,6 @@ sm_to_agent_dict:
   patch_periph_3: agent_id_0
   patch_periph_4: agent_id_0
   patch_periph_5: agent_id_0
-  patch_periph_6: agent_id_0
-  patch_periph_7: agent_id_0
 sm_to_lm_matrix:
 - - 0
 lm_to_lm_matrix: null

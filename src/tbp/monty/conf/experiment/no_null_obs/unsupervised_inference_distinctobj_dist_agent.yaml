@@ -1,0 +1,31 @@
+# @package _global_
+
+defaults:
+  - /monty: noresetevidencegraph
+  - /monty/motor_system_config: distant_5
+  - /monty/learning_module: noresetevidence_1lm
+  - /monty/sensor_module: camera_dist_noise_raw0_6periph
+  - /monty/connectivity: 1lm_1sm_6periph
+  - /environment: mujoco_ycb_dist_agent_7patch
+  - /env_interface: eval_distinctobj_random
+  - /env_interface/positioning_procedures_eval: getgoodview_viewfinder_patch
+  - /env_interface/transform: missing_depthto3d_sensor8_semantic0
+  - /termination: any1_min_mfgm_t3e100exp1000_maxt1000e100tot6000
+  - /logging: basic_warning_wandb_monty_runs
+
+experiment:
+  _target_: tbp.monty.frameworks.experiments.object_recognition_experiments.MontyObjectRecognitionExperiment
+  config:
+    show_sensor_output: false
+    n_train_epochs: 3
+    model_name_or_path: ${constants.pretrained_dir}/surf_agent_1lm_10distinctobj/pretrained/
+    n_eval_epochs: 10
+    seed: 42
+    supervised_lm_ids: []
+    python_log_level: DEBUG
+    monty_config:
+      learning_modules:
+        learning_module_0:
+          sample_offspring_on_goal: true
+    logging:
+      run_name: unsupervised_inference_distinctobj_dist_agent_no_null_obs

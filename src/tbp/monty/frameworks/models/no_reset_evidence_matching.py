@@ -276,6 +276,8 @@ class NoResetEvidenceGraphLM(TheoreticalLimitLMLoggingMixin, EvidenceGraphLM):
 
         if self.gsg is not None:
             self.gsg.step(ctx, feature_percepts)
+            if self.sample_offspring_on_goal and self.gsg.output_goals():
+                self._sample_offspring_hypotheses(ctx, feature_percepts)
 
         stats = self.collect_stats_to_save()
         self.buffer.update_stats(stats, append=self.has_detailed_logger)

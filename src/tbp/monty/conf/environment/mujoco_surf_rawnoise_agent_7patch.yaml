@@ -22,17 +22,17 @@ env_init_args:
           zoom: 1.0
         patch_periph_0:
           _target_: tbp.monty.frameworks.sensors.SensorConfig
-          position: [-0.005, -0.005, 0.0]
+          position: [0.005, 0.0, 0.0]
           resolution: {width: 16, height: 16}
           zoom: 10.0
         patch_periph_1:
           _target_: tbp.monty.frameworks.sensors.SensorConfig
-          position: [0.0, -0.005, 0.0]
+          position: [0.0025, 0.004330127, 0.0]
           resolution: {width: 16, height: 16}
           zoom: 10.0
         patch_periph_2:
           _target_: tbp.monty.frameworks.sensors.SensorConfig
-          position: [0.005, -0.005, 0.0]
+          position: [-0.0025, 0.004330127, 0.0]
           resolution: {width: 16, height: 16}
           zoom: 10.0
         patch_periph_3:
@@ -42,22 +42,12 @@ env_init_args:
           zoom: 10.0
         patch_periph_4:
           _target_: tbp.monty.frameworks.sensors.SensorConfig
-          position: [0.005, 0.0, 0.0]
+          position: [-0.0025, -0.004330127, 0.0]
           resolution: {width: 16, height: 16}
           zoom: 10.0
         patch_periph_5:
           _target_: tbp.monty.frameworks.sensors.SensorConfig
-          position: [-0.005, 0.005, 0.0]
-          resolution: {width: 16, height: 16}
-          zoom: 10.0
-        patch_periph_6:
-          _target_: tbp.monty.frameworks.sensors.SensorConfig
-          position: [0.0, 0.005, 0.0]
-          resolution: {width: 16, height: 16}
-          zoom: 10.0
-        patch_periph_7:
-          _target_: tbp.monty.frameworks.sensors.SensorConfig
-          position: [0.005, 0.005, 0.0]
+          position: [0.0025, -0.004330127, 0.0]
           resolution: {width: 16, height: 16}
           zoom: 10.0
       position: [0.0, 1.5, 0.1]

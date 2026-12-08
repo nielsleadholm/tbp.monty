@@ -1,0 +1,41 @@
+# @package experiment.config.monty_config.sensor_modules
+
+defaults:
+  - /monty/sensor_module/3sm_2d3d_dist_slic
+
+sensor_module_4:
+  _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+  is_surface_sm: false
+  sensor_module_id: patch_periph_0
+  features: [pose_vectors, pose_fully_defined, on_object]
+  save_raw_obs: false
+sensor_module_5:
+  _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+  is_surface_sm: false
+  sensor_module_id: patch_periph_1
+  features: [pose_vectors, pose_fully_defined, on_object]
+  save_raw_obs: false
+sensor_module_6:
+  _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+  is_surface_sm: false
+  sensor_module_id: patch_periph_2
+  features: [pose_vectors, pose_fully_defined, on_object]
+  save_raw_obs: false
+sensor_module_7:
+  _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+  is_surface_sm: false
+  sensor_module_id: patch_periph_3
+  features: [pose_vectors, pose_fully_defined, on_object]
+  save_raw_obs: false
+sensor_module_8:
+  _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+  is_surface_sm: false
+  sensor_module_id: patch_periph_4
+  features: [pose_vectors, pose_fully_defined, on_object]
+  save_raw_obs: false
+sensor_module_9:
+  _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+  is_surface_sm: false
+  sensor_module_id: patch_periph_5
+  features: [pose_vectors, pose_fully_defined, on_object]
+  save_raw_obs: false

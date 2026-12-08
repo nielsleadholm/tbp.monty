@@ -137,24 +137,6 @@ experiment:
           - pose_fully_defined
           - on_object
           save_raw_obs: false
-        sensor_module_8:
-          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
-          is_surface_sm: false
-          sensor_module_id: patch_periph_6
-          features:
-          - pose_vectors
-          - pose_fully_defined
-          - on_object
-          save_raw_obs: false
-        sensor_module_9:
-          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
-          is_surface_sm: false
-          sensor_module_id: patch_periph_7
-          features:
-          - pose_vectors
-          - pose_fully_defined
-          - on_object
-          save_raw_obs: false
       sm_to_agent_dict:
         patch: agent_id_0
         view_finder: agent_id_0
@@ -164,8 +146,6 @@ experiment:
         patch_periph_3: agent_id_0
         patch_periph_4: agent_id_0
         patch_periph_5: agent_id_0
-        patch_periph_6: agent_id_0
-        patch_periph_7: agent_id_0
       sm_to_lm_matrix:
       - - 0
       lm_to_lm_matrix: null
@@ -209,8 +189,8 @@ experiment:
             patch_periph_0:
               _target_: tbp.monty.frameworks.sensors.SensorConfig
               position:
-              - -0.005
-              - -0.005
+              - 0.005
+              - 0.0
               - 0.0
               resolution:
                 width: 16
@@ -219,8 +199,8 @@ experiment:
             patch_periph_1:
               _target_: tbp.monty.frameworks.sensors.SensorConfig
               position:
-              - 0.0
-              - -0.005
+              - 0.0025
+              - 0.004330127
               - 0.0
               resolution:
                 width: 16
@@ -229,8 +209,8 @@ experiment:
             patch_periph_2:
               _target_: tbp.monty.frameworks.sensors.SensorConfig
               position:
-              - 0.005
-              - -0.005
+              - -0.0025
+              - 0.004330127
               - 0.0
               resolution:
                 width: 16
@@ -249,8 +229,8 @@ experiment:
             patch_periph_4:
               _target_: tbp.monty.frameworks.sensors.SensorConfig
               position:
-              - 0.005
-              - 0.0
+              - -0.0025
+              - -0.004330127
               - 0.0
               resolution:
                 width: 16
@@ -259,28 +239,8 @@ experiment:
             patch_periph_5:
               _target_: tbp.monty.frameworks.sensors.SensorConfig
               position:
-              - -0.005
-              - 0.005
-              - 0.0
-              resolution:
-                width: 16
-                height: 16
-              zoom: 10.0
-            patch_periph_6:
-              _target_: tbp.monty.frameworks.sensors.SensorConfig
-              position:
-              - 0.0
-              - 0.005
-              - 0.0
-              resolution:
-                width: 16
-                height: 16
-              zoom: 10.0
-            patch_periph_7:
-              _target_: tbp.monty.frameworks.sensors.SensorConfig
-              position:
-              - 0.005
-              - 0.005
+              - 0.0025
+              - -0.004330127
               - 0.0
               resolution:
                 width: 16
@@ -304,8 +264,6 @@ experiment:
         - patch_periph_3
         - patch_periph_4
         - patch_periph_5
-        - patch_periph_6
-        - patch_periph_7
         resolutions:
         - - 64
           - 64
@@ -323,16 +281,10 @@ experiment:
           - 16
         - - 16
           - 16
-        - - 16
-          - 16
-        - - 16
-          - 16
         world_coord: true
         zooms:
         - 10.0
         - 1.0
-        - 10.0
-        - 10.0
         - 10.0
         - 10.0
         - 10.0

@@ -92,6 +92,7 @@ experiment:
             elapsed_steps_factor: 10
             min_post_goal_success_steps: 20
             x_percent_scale_factor: 0.75
+          sample_offspring_on_goal: true
       sensor_modules:
         sensor_module_0:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
@@ -194,11 +195,71 @@ experiment:
             orientation: null
           segmentation_strategy:
             _target_: tbp.monty.frameworks.models.salience.segmentation.slic_merge.SlicMerge
+        sensor_module_4:
+          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+          is_surface_sm: false
+          sensor_module_id: patch_periph_0
+          features:
+          - pose_vectors
+          - pose_fully_defined
+          - on_object
+          save_raw_obs: false
+        sensor_module_5:
+          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+          is_surface_sm: false
+          sensor_module_id: patch_periph_1
+          features:
+          - pose_vectors
+          - pose_fully_defined
+          - on_object
+          save_raw_obs: false
+        sensor_module_6:
+          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+          is_surface_sm: false
+          sensor_module_id: patch_periph_2
+          features:
+          - pose_vectors
+          - pose_fully_defined
+          - on_object
+          save_raw_obs: false
+        sensor_module_7:
+          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+          is_surface_sm: false
+          sensor_module_id: patch_periph_3
+          features:
+          - pose_vectors
+          - pose_fully_defined
+          - on_object
+          save_raw_obs: false
+        sensor_module_8:
+          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+          is_surface_sm: false
+          sensor_module_id: patch_periph_4
+          features:
+          - pose_vectors
+          - pose_fully_defined
+          - on_object
+          save_raw_obs: false
+        sensor_module_9:
+          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
+          is_surface_sm: false
+          sensor_module_id: patch_periph_5
+          features:
+          - pose_vectors
+          - pose_fully_defined
+          - on_object
+          save_raw_obs: false
       sm_to_agent_dict:
         patch_0: agent_id_0
         patch_1: agent_id_0
         patch_2: agent_id_0
         view_finder: agent_id_0
+        patch_periph_0: agent_id_0
+        patch_periph_1: agent_id_0
+        patch_periph_2: agent_id_0
+        patch_periph_3: agent_id_0
+        patch_periph_4: agent_id_0
+        patch_periph_5: agent_id_0
       sm_to_lm_matrix:
       - - 0
       - - 1
@@ -207,6 +268,10 @@ experiment:
       lm_to_lm_vote_matrix: null
       attention_system:
         _target_: tbp.monty.attention.attention_system.DefaultAttentionSystem
+        null_observation_policy:
+          _target_: tbp.monty.attention.null_observation.TopDownNullObservationPolicy
+        telemetry:
+          _target_: tbp.monty.attention.telemetry.DefaultAttentionSystemTelemetry
     environment:
       env_init_args:
         data_path: ${path.expanduser:${oc.env:MONTY_DATA}/compositional_objects_1.4_random_locs_mujoco}
@@ -239,6 +304,66 @@ experiment:
                 width: 256
                 height: 256
               zoom: 1.0
+            patch_periph_0:
+              _target_: tbp.monty.frameworks.sensors.SensorConfig
+              position:
+              - 0.005
+              - 0.0
+              - 0.0
+              resolution:
+                width: 16
+                height: 16
+              zoom: 10.0
+            patch_periph_1:
+              _target_: tbp.monty.frameworks.sensors.SensorConfig
+              position:
+              - 0.0025
+              - 0.004330127
+              - 0.0
+              resolution:
+                width: 16
+                height: 16
+              zoom: 10.0
+            patch_periph_2:
+              _target_: tbp.monty.frameworks.sensors.SensorConfig
+              position:
+              - -0.0025
+              - 0.004330127
+              - 0.0
+              resolution:
+                width: 16
+                height: 16
+              zoom: 10.0
+            patch_periph_3:
+              _target_: tbp.monty.frameworks.sensors.SensorConfig
+              position:
+              - -0.005
+              - 0.0
+              - 0.0
+              resolution:
+                width: 16
+                height: 16
+              zoom: 10.0
+            patch_periph_4:
+              _target_: tbp.monty.frameworks.sensors.SensorConfig
+              position:
+              - -0.0025
+              - -0.004330127
+              - 0.0
+              resolution:
+                width: 16
+                height: 16
+              zoom: 10.0
+            patch_periph_5:
+              _target_: tbp.monty.frameworks.sensors.SensorConfig
+              position:
+              - 0.0025
+              - -0.004330127
+              - 0.0
+              resolution:
+                width: 16
+                height: 16
+              zoom: 10.0
           position:
           - 0.0
           - 1.5
@@ -258,6 +383,12 @@ experiment:
         - patch_1
         - patch_2
         - view_finder
+        - patch_periph_0
+        - patch_periph_1
+        - patch_periph_2
+        - patch_periph_3
+        - patch_periph_4
+        - patch_periph_5
         resolutions:
         - - 64
           - 64
@@ -267,12 +398,30 @@ experiment:
           - 64
         - - 256
           - 256
+        - - 16
+          - 16
+        - - 16
+          - 16
+        - - 16
+          - 16
+        - - 16
+          - 16
+        - - 16
+          - 16
+        - - 16
+          - 16
         world_coord: true
         zooms:
         - 10.0
         - 30.0
         - 5.0
         - 1.0
+        - 10.0
+        - 10.0
+        - 10.0
+        - 10.0
+        - 10.0
+        - 10.0
         get_all_points: true
         use_semantic_sensor: false
     eval_env_interface_args:
