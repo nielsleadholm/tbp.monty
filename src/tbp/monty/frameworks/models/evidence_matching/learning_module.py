@@ -21,7 +21,7 @@ import numpy as np
 import numpy.typing as npt
 from scipy.spatial import KDTree
 
-from tbp.monty.cmp import Message, location_mean
+from tbp.monty.cmp import AttentionRegion, Message, location_mean
 from tbp.monty.context import RuntimeContext
 from tbp.monty.frameworks.experiments.mode import ExperimentMode
 from tbp.monty.frameworks.models.evidence_matching.graph_memory import (
@@ -262,6 +262,7 @@ class EvidenceGraphLM(GraphLM):
         offspring_location_sigma_outer: float = 0.0025,
         offspring_location_sigma_inner: float = 0.0005,
         offspring_dip_weight: float = 1.0,
+        min_mlh_age_for_null: int = 10,
         *args,
         **kwargs,
     ) -> None:
@@ -300,6 +301,7 @@ class EvidenceGraphLM(GraphLM):
         self.use_multithreading = use_multithreading
         # --- Offspring Sampling Params ---
         self.sample_offspring_on_goal = sample_offspring_on_goal
+        self.min_mlh_age_for_null = min_mlh_age_for_null
         self.offspring_sampler = OffspringHypothesisSampler(
             num_offspring=num_offspring,
             rotation_sigma_outer_deg=offspring_rotation_sigma_outer_deg,
@@ -419,6 +421,41 @@ class EvidenceGraphLM(GraphLM):
         self.buffer.update_stats(stats, append=self.has_detailed_logger)
         self.buffer.update_stats(
             {"null_observation_steps": False}, update_time=False, append=True
+        )
+
+    def _current_mlh_age(self) -> int | None:
+        """Return the slope-tracker age of the current MLH, if tracked."""
+        if not self.current_mlh:
+            return None
+        graph_id = self.current_mlh.get("graph_id")
+        mlh_id = self.current_mlh.get("mlh_id")
+        if graph_id is None or mlh_id is None:
+            return None
+        trackers = getattr(self.hypotheses_updater, "evidence_slope_trackers", None)
+        if not trackers or graph_id not in trackers:
+            return None
+        ages = trackers[graph_id].hyp_ages()
+        mlh_idx = int(mlh_id)
+        if 0 <= mlh_idx < len(ages):
+            return int(ages[mlh_idx])
+        return None
+
+    def propose_region(self) -> AttentionRegion:
+        """Return a Gaussian-like attention region around proposed goals.
+
+        Only tags the region ``top_down=True`` (enabling null observations on
+        missed goals) once the current MLH has reached ``min_mlh_age_for_null``
+        steps of age, or when hypothesis ages are not tracked (e.g. non-burst
+        updaters).
+        """
+        if not self._goals:
+            return AttentionRegion.empty()
+        mlh_age = self._current_mlh_age()
+        allow_top_down = mlh_age is None or mlh_age >= self.min_mlh_age_for_null
+        return AttentionRegion.gaussian_like(
+            locations=np.array([goal.location for goal in self._goals]),
+            weight=AttentionRegion.MAX_WEIGHT,
+            top_down=allow_top_down,
         )
 
     def _null_observation_step(

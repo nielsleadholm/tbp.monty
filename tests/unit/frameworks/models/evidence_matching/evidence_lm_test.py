@@ -20,7 +20,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from omegaconf import OmegaConf
 
-from tbp.monty.cmp import Message, NullMessage
+from tbp.monty.cmp import Goal, Message, NullMessage
 from tbp.monty.frameworks.experiments.mode import ExperimentMode
 from tbp.monty.frameworks.models.evidence_matching.burst_sampling import (
     BurstSamplingHypothesesUpdater,
@@ -1287,3 +1287,37 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
             2.5,
             places=5,
         )
+
+    def test_propose_region_gates_top_down_on_mlh_age(self) -> None:
+        lm = self._build_i_vs_dotless_i_lm()
+        for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
+            lm.add_lm_processing_to_buffer_stats(lm_processed=True)
+            lm.matching_step(self.ctx, [obs])
+
+        lm._goals = [
+            Goal(
+                location=np.array([0.0, 4.5, 0.0]),
+                morphological_features=None,
+                non_morphological_features=None,
+                confidence=1.0,
+                pass_message=True,
+                sender_id="LM_0",
+                sender_type="LM",
+                process_features_in_lm=False,
+                goal_tolerances=None,
+            )
+        ]
+
+        # After 4 observations, MLH age is < default min_mlh_age_for_null (10)
+        # -> region is still proposed for goal filtering, but top_down is False.
+        self.assertEqual(lm.min_mlh_age_for_null, 10)
+        region_young = lm.propose_region()
+        self.assertGreater(len(region_young.locations), 0)
+        self.assertFalse(np.any(region_young.top_down))
+
+        # Once MLH age reaches min_mlh_age_for_null -> top_down is True.
+        mlh = lm.current_mlh
+        tracker = lm.hypotheses_updater.evidence_slope_trackers[mlh["graph_id"]]
+        tracker._hyp_age[int(mlh["mlh_id"])] = 10
+        region_mature = lm.propose_region()
+        self.assertTrue(np.all(region_mature.top_down))

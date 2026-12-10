@@ -26,6 +26,7 @@ experiment:
       learning_modules:
         learning_module_0:
           sample_offspring_on_goal: true
+          min_mlh_age_for_null: 0
           gsg:
             min_post_goal_success_steps: 2
     logging:
