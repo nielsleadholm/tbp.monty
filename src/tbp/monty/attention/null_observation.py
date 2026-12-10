@@ -124,30 +124,42 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
         if td.empty:
             return None
 
-        on_object_percepts = [
+        center_on_object_percepts = [
             p
             for p in percepts
             if p is not None
             and p.is_from_sm()
-            and p.get_on_object()
+            and p.get_center_on_object()
             and p.location is not None
         ]
 
-        if on_object_percepts:
+        if center_on_object_percepts:
             points = np.array(
-                [p.location for p in on_object_percepts], dtype=np.float64
+                [p.location for p in center_on_object_percepts], dtype=np.float64
             )
             hit = bool(voxel_grid.top_down_at_points(points).any())
         else:
             hit = False
 
+        # If a sensor's center pixel missed (so its 3D location is void/clipped)
+        # but object elements are still visible somewhere in its patch FOV, do
+        # not treat the observation as empty space (e.g. edge-grazing on thin
+        # objects).
+        patch_hit = (not hit) and any(
+            p is not None
+            and p.is_from_sm()
+            and not p.get_center_on_object()
+            and p.get_patch_on_object()
+            for p in percepts
+        )
+
         target = td["weight"].idxmax()
         weight = float(td.loc[target, "weight"])
         center = voxel_grid.voxel_centers([target])[0]
-        occluded = (not hit) and self._is_occluded(
+        occluded = (not hit) and (not patch_hit) and self._is_occluded(
             target_center=center,
             voxel_size=voxel_grid.voxel_size,
-            on_object_percepts=on_object_percepts,
+            on_object_percepts=center_on_object_percepts,
             sensor_positions=sensor_positions,
         )
 
@@ -158,6 +170,7 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
                     "center": center,
                     "weight": weight,
                     "hit": hit,
+                    "patch_hit": patch_hit,
                     "occluded": occluded,
                     "num_top_down_voxels": len(td),
                 }
@@ -165,7 +178,7 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
 
         voxel_grid.clear_top_down(td.index)
 
-        if hit or occluded:
+        if hit or patch_hit or occluded:
             return None
 
         return [

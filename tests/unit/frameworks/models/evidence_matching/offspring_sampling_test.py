@@ -535,13 +535,14 @@ class EvidenceGraphLMOffspringIntegrationTest(TestCase):
         # Disable further goal generation before the null step
         gsg._check_need_new_output_goal = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
 
-        # Step 5: Receive a NullMessage just past the stem tip at y=0.033.
-        # Displacement is +0.013 in y: the MLH lands at y=0.033, which is 3 mm
-        # from the tip node (y=0.03) <= cull_radius (5 mm), so the MLH is CULLED.
-        # Offspring whose displaced locations land <= 5 mm from the tip are also
-        # culled, while offspring pushed >= 10 mm away are clamped at mlh_ev - 2.0.
+        # Step 5: Receive a NullMessage just past the stem tip at y=0.032.
+        # Displacement is +0.012 in y: the MLH lands at y=0.032, which is 2 mm
+        # from the tip node (y=0.03) <= cull_radius (voxel_size / 2 = 2.5 mm),
+        # so the MLH is CULLED. Offspring whose displaced locations land
+        # <= 2.5 mm from the tip are also culled, while offspring pushed
+        # >= 10 mm away are clamped at mlh_ev - 2.0.
         null_msg = NullMessage(
-            location=np.array([0.0, 0.033, 0.0]),
+            location=np.array([0.0, 0.032, 0.0]),
             sender_id="patch",
             info={"voxel_size": 0.005},
         )

@@ -5,7 +5,7 @@ learning_module_0:
   max_match_distance: 0.01
   tolerances:
     patch:
-      on_object: 0
+      center_on_object: 0
       rgba:
       - 10
       - 10

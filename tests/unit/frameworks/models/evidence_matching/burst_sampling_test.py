@@ -1133,9 +1133,9 @@ class BurstSamplingNullObservationTest(TestCase):
         # Hyps 0 and 1 were culled; hyps 2, 3, 4 survived.
         self.assertEqual(updated.count, 3)
         np.testing.assert_allclose(updated.evidence, np.array([7.5, 8.0, 6.0]))
-        # Tracker stays in sync with surviving count and ages increment.
+        # Tracker stays in sync with surviving count; only non-clamped hyp 2 ages.
         self.assertEqual(tracker.total_size(), 3)
-        np.testing.assert_array_equal(tracker.hyp_ages(), np.array([2, 2, 2]))
+        np.testing.assert_array_equal(tracker.hyp_ages(), np.array([2, 1, 1]))
         # Burst steps were NOT consumed.
         self.assertEqual(updater.sampling_burst_steps, 3)
         # Telemetry reports culled and penalized ids and MLH prediction error = 1.0.
@@ -1230,3 +1230,48 @@ class BurstSamplingNullObservationTest(TestCase):
         updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
         self.assertIsNone(updated)
         self.assertEqual(telemetry, {})
+
+    def test_default_cull_radius_is_2_5mm_and_clamped_slopes_stay_fixed(self) -> None:
+        updater, _ = self._make_updater(
+            include_telemetry=False,
+            null_observation_penalty=5.0,
+            max_match_distance=0.01,
+        )
+        # 4 hypotheses:
+        #   0: d=2.5mm <= 2.5mm -> CULLED (default max_match_distance / 4)
+        #   1: d=4.0mm in (2.5mm, 10mm) -> tapered by (10-4)/(10-2.5) * 5.0 = -4.0
+        #   2: d=6.25mm -> halfway between 2.5mm and 10mm -> -2.5
+        #   3: d=20.0mm >= 10mm -> clamped (0.0 penalty AND slope unchanged)
+        hyps = Hypotheses(
+            evidence=np.array([10.0, 10.0, 10.0, 10.0]),
+            locations=np.zeros((4, 3)),
+            poses=np.tile(np.eye(3), (4, 1, 1)),
+            possible=np.array([True, False, False, False]),
+        )
+        tracker = EvidenceSlopeTracker(window_size=10, min_age=5)
+        tracker.add_hyp(4)
+        # Build a clean slope of +1.0/step before the null step
+        for ev in [8.0, 9.0, 10.0]:
+            tracker.update(np.full(4, ev), num_channels=1)
+        updater.evidence_slope_trackers["obj0"] = tracker
+
+        updater._hypotheses_displacer = Mock()
+        updater._hypotheses_displacer.max_match_distance = 0.01
+        updater._hypotheses_displacer.nearest_node_distances = Mock(
+            return_value=np.array([0.0025, 0.004, 0.00625, 0.020])
+        )
+
+        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+
+        assert updated is not None
+        assert telemetry is not None
+        self.assertEqual(updated.count, 3)
+        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([0]))
+        np.testing.assert_allclose(updated.evidence, np.array([6.0, 7.5, 10.0]))
+        # Clamped hypothesis (surviving index 2) keeps its exact +1.0 slope & age 3
+        slopes = tracker.calculate_slopes()
+        self.assertAlmostEqual(slopes[2], 1.0, places=6)
+        self.assertEqual(tracker.hyp_ages()[2], 3)
+        # Next regular step (+1.0 real evidence) still yields exact +1.0 slope
+        tracker.update(updated.evidence + 1.0, num_channels=1)
+        self.assertAlmostEqual(tracker.calculate_slopes()[2], 1.0, places=6)

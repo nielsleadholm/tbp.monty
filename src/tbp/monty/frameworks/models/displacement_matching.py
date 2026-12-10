@@ -437,7 +437,9 @@ class DisplacementGraphLM(GraphLM):
         """
         morph_features = states[0].morphological_features
         # TODO S: decide if we want to store on_object in state
-        if "on_object" in morph_features:
+        if "center_on_object" in morph_features:
+            on_object = morph_features["center_on_object"]
+        elif "on_object" in morph_features:
             on_object = morph_features["on_object"]
         else:
             on_object = 1

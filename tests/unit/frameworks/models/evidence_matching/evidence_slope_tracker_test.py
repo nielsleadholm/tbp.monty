@@ -140,3 +140,32 @@ class EvidenceSlopeTrackerTest(unittest.TestCase):
 
         np.testing.assert_array_equal(selection.ids_to_retain, expected_keep)
         np.testing.assert_array_equal(selection.ids_to_remove, expected_remove)
+
+    def test_update_with_clamped_mask_preserves_slope_and_next_diff(self) -> None:
+        tracker = EvidenceSlopeTracker(window_size=10, min_age=5)
+        tracker.add_hyp(3)
+        # Hyp 0 & 1 build +0.6/step slope; Hyp 2 is brand-new (1 sample -> NaN)
+        tracker.update(np.array([1.0, 1.0, np.nan]))
+        tracker.update(np.array([1.6, 1.6, np.nan]))
+        tracker.update(np.array([2.2, 2.2, 5.0]))
+        # Reset hyp 2's age to 1 to match newly added hyp
+        tracker._hyp_age[2] = 1
+
+        # Null step: hyp 0 & 2 clamped (unchanged evidence), hyp 1 penalized (-2.0)
+        clamped_mask = np.array([True, False, True])
+        tracker.update(
+            np.array([2.2, 0.2, 5.0]), num_channels=1, clamped_mask=clamped_mask
+        )
+
+        slopes = tracker.calculate_slopes()
+        # Hyp 0 keeps exact +0.6 slope; hyp 1 drops sharply; hyp 2 stays NaN
+        self.assertAlmostEqual(slopes[0], 0.6, places=6)
+        self.assertLess(slopes[1], 0.0)
+        self.assertTrue(np.isnan(slopes[2]))
+        np.testing.assert_array_equal(tracker.hyp_ages(), [3, 4, 1])
+
+        # Next regular observation (+0.6 for hyp 0, +1.0 for hyp 2)
+        tracker.update(np.array([2.8, 0.8, 6.0]), num_channels=1)
+        slopes_after = tracker.calculate_slopes()
+        self.assertAlmostEqual(slopes_after[0], 0.6, places=6)
+        self.assertAlmostEqual(slopes_after[2], 1.0, places=6)

@@ -3,7 +3,8 @@
 sensor_module_0:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   features:
-  - on_object
+  - center_on_object
+  - patch_on_object
   - rgba
   - hsv
   - pose_vectors
@@ -18,7 +19,8 @@ sensor_module_0:
 sensor_module_1:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   features:
-  - on_object
+  - center_on_object
+  - patch_on_object
   - rgba
   - hsv
   - pose_vectors
@@ -33,7 +35,8 @@ sensor_module_1:
 sensor_module_2:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   features:
-  - on_object
+  - center_on_object
+  - patch_on_object
   - rgba
   - hsv
   - pose_vectors
@@ -48,7 +51,8 @@ sensor_module_2:
 sensor_module_3:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   features:
-  - on_object
+  - center_on_object
+  - patch_on_object
   - rgba
   - hsv
   - pose_vectors
@@ -63,7 +67,8 @@ sensor_module_3:
 sensor_module_4:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   features:
-  - on_object
+  - center_on_object
+  - patch_on_object
   - rgba
   - hsv
   - pose_vectors

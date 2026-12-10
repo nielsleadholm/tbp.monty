@@ -7,7 +7,8 @@ sensor_module_0:
   features:
   - pose_vectors
   - pose_fully_defined
-  - on_object
+  - center_on_object
+  - patch_on_object
   - object_coverage
   - min_depth
   - mean_depth

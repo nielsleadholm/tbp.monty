@@ -6,14 +6,15 @@ sensor_module_0:
   features:
     - pose_vectors
     - pose_fully_defined
-    - on_object
+    - center_on_object
+    - patch_on_object
     - object_coverage
     - min_depth
     - mean_depth
     - hsv
     - principal_curvatures_log
   delta_thresholds:
-    on_object: 0
+    center_on_object: 0
     n_steps: 20
     hsv:
       - 0.1
@@ -44,7 +45,8 @@ sensor_module_1:
     - pose_vectors
     - pose_fully_defined
     - principal_curvatures
-    - on_object
+    - center_on_object
+    - patch_on_object
     - object_coverage
     - rgba
     - hsv
@@ -53,7 +55,7 @@ sensor_module_1:
     - mean_depth
     - min_depth
   delta_thresholds:
-    on_object: 0
+    center_on_object: 0
     n_steps: 20
     hsv:
       - 0.1
@@ -67,12 +69,13 @@ sensor_module_2:
   features:
     - pose_vectors
     - pose_fully_defined
-    - on_object
+    - center_on_object
+    - patch_on_object
     - object_coverage
     - hsv
     - principal_curvatures_log
   delta_thresholds:
-    on_object: 0
+    center_on_object: 0
     n_steps: 100
     hsv:
       - 0.2

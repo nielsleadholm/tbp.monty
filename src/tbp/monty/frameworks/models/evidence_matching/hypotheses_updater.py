@@ -109,12 +109,12 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
 
         Two-zone distance rule against the nearest stored node of
         ``input_channel``:
-          - ``d <= cull_distance`` (typically the attention voxel size, 5 mm):
+          - ``d <= cull_distance`` (typically half the attention voxel size, 2.5 mm):
             hypothesis is culled completely.
-          - ``cull_distance < d < max_match_distance`` (5 mm to 10 mm):
+          - ``cull_distance < d < max_match_distance`` (2.5 mm to 10 mm):
             evidence drops linearly from ``-null_observation_penalty`` (-5) at
             ``cull_distance`` down to ``0`` at ``max_match_distance``.
-          - ``d >= max_match_distance``: evidence is clamped (0 change).
+          - ``d >= max_match_distance``: evidence and slope are clamped (0 change).
 
         Returns ``(None, {})`` if ``input_channel`` is not stored in the graph.
 
@@ -123,8 +123,8 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
             graph_id: ID of the graph being updated.
             input_channel: Sensor channel for the null observation.
             cull_distance: Optional inner L2 radius within which hypotheses are
-                culled completely (e.g. attention voxel size). Defaults to
-                ``max_match_distance / 2``.
+                culled completely (e.g. half the attention voxel size). Defaults to
+                ``max_match_distance / 4``.
 
         Returns:
             Updated hypothesis space (or None if channel unavailable) and telemetry.

@@ -7,7 +7,7 @@ sensor_module_2:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   is_surface_sm: false
   sensor_module_id: patch_periph_0
-  features: [pose_vectors, pose_fully_defined, on_object]
+  features: [pose_vectors, pose_fully_defined, center_on_object, patch_on_object]
   save_raw_obs: false
   noise_params:
     features: {pose_vectors: 2, pose_fully_defined: 0.01}
@@ -16,7 +16,7 @@ sensor_module_3:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   is_surface_sm: false
   sensor_module_id: patch_periph_1
-  features: [pose_vectors, pose_fully_defined, on_object]
+  features: [pose_vectors, pose_fully_defined, center_on_object, patch_on_object]
   save_raw_obs: false
   noise_params:
     features: {pose_vectors: 2, pose_fully_defined: 0.01}
@@ -25,7 +25,7 @@ sensor_module_4:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   is_surface_sm: false
   sensor_module_id: patch_periph_2
-  features: [pose_vectors, pose_fully_defined, on_object]
+  features: [pose_vectors, pose_fully_defined, center_on_object, patch_on_object]
   save_raw_obs: false
   noise_params:
     features: {pose_vectors: 2, pose_fully_defined: 0.01}
@@ -34,7 +34,7 @@ sensor_module_5:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   is_surface_sm: false
   sensor_module_id: patch_periph_3
-  features: [pose_vectors, pose_fully_defined, on_object]
+  features: [pose_vectors, pose_fully_defined, center_on_object, patch_on_object]
   save_raw_obs: false
   noise_params:
     features: {pose_vectors: 2, pose_fully_defined: 0.01}
@@ -43,7 +43,7 @@ sensor_module_6:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   is_surface_sm: false
   sensor_module_id: patch_periph_4
-  features: [pose_vectors, pose_fully_defined, on_object]
+  features: [pose_vectors, pose_fully_defined, center_on_object, patch_on_object]
   save_raw_obs: false
   noise_params:
     features: {pose_vectors: 2, pose_fully_defined: 0.01}
@@ -52,7 +52,7 @@ sensor_module_7:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   is_surface_sm: false
   sensor_module_id: patch_periph_5
-  features: [pose_vectors, pose_fully_defined, on_object]
+  features: [pose_vectors, pose_fully_defined, center_on_object, patch_on_object]
   save_raw_obs: false
   noise_params:
     features: {pose_vectors: 2, pose_fully_defined: 0.01}

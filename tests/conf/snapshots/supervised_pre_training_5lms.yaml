@@ -45,7 +45,8 @@ experiment:
         sensor_module_0:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
           features:
-          - on_object
+          - center_on_object
+          - patch_on_object
           - rgba
           - hsv
           - pose_vectors
@@ -60,7 +61,8 @@ experiment:
         sensor_module_1:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
           features:
-          - on_object
+          - center_on_object
+          - patch_on_object
           - rgba
           - hsv
           - pose_vectors
@@ -75,7 +77,8 @@ experiment:
         sensor_module_2:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
           features:
-          - on_object
+          - center_on_object
+          - patch_on_object
           - rgba
           - hsv
           - pose_vectors
@@ -90,7 +93,8 @@ experiment:
         sensor_module_3:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
           features:
-          - on_object
+          - center_on_object
+          - patch_on_object
           - rgba
           - hsv
           - pose_vectors
@@ -105,7 +109,8 @@ experiment:
         sensor_module_4:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
           features:
-          - on_object
+          - center_on_object
+          - patch_on_object
           - rgba
           - hsv
           - pose_vectors
@@ -333,7 +338,8 @@ constants:
   default_sensor_features:
   - pose_vectors
   - pose_fully_defined
-  - on_object
+  - center_on_object
+  - patch_on_object
   - hsv
   - principal_curvatures_log
   min_eval_steps: 20

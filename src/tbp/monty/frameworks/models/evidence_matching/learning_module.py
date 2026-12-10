@@ -1088,7 +1088,7 @@ class EvidenceGraphLM(GraphLM):
 
         for null_msg in null_percepts:
             voxel_size = getattr(null_msg, "info", {}).get("voxel_size")
-            cull_distance = float(voxel_size) if voxel_size is not None else None
+            cull_distance = float(voxel_size) / 2.0 if voxel_size is not None else None
             updated, telemetry = self.hypotheses_updater.process_null_observation(
                 hypotheses=self._hypotheses[graph_id],
                 graph_id=graph_id,

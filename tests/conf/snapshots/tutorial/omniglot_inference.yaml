@@ -45,7 +45,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           - principal_curvatures_log
           save_raw_obs: false
           pc1_is_pc2_threshold: 1
@@ -152,7 +153,8 @@ constants:
   default_sensor_features:
   - pose_vectors
   - pose_fully_defined
-  - on_object
+  - center_on_object
+  - patch_on_object
   - hsv
   - principal_curvatures_log
   min_eval_steps: 20

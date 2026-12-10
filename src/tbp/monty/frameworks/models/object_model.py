@@ -866,7 +866,12 @@ class GridObjectModel(GraphObjectModel):
                 avg_feat[1:] = np.mean(feats[:, 1:], axis=0)
             elif feature == "pose_vectors":
                 avg_feat = pv_mean
-            elif feature in ["on_object", "pose_fully_defined"]:
+            elif feature in [
+                "on_object",
+                "center_on_object",
+                "patch_on_object",
+                "pose_fully_defined",
+            ]:
                 avg_feat = get_most_common_bool(feats)
                 # NOTE: object_id may need its own most common function until
                 # IDs actually represent similarities

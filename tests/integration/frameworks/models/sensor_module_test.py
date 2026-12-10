@@ -80,7 +80,12 @@ class SensorModuleTest(unittest.TestCase):
             sensor_modules = config.monty_config.sensor_modules
             tested_features = sensor_modules.sensor_module_0.features
             for feature in tested_features:
-                if feature in ["pose_vectors", "pose_fully_defined", "on_object"]:
+                if feature in [
+                    "pose_vectors",
+                    "pose_fully_defined",
+                    "center_on_object",
+                    "patch_on_object",
+                ]:
                     self.assertIn(
                         feature,
                         exp.model.sensor_module_outputs[

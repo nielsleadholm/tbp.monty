@@ -83,9 +83,10 @@ def already_in_list(
         < graph_delta_thresholds["distance"]
     )
 
-    assert "on_object" not in graph_delta_thresholds, (
-        "Don't pass feature-change SM delta_thresholds for graph_delta_thresholds"
-    )
+    assert (
+        "on_object" not in graph_delta_thresholds
+        and "center_on_object" not in graph_delta_thresholds
+    ), "Don't pass feature-change SM delta_thresholds for graph_delta_thresholds"
 
     # Iterate through old graph points that do match distance-wise, performing
     # additional checks

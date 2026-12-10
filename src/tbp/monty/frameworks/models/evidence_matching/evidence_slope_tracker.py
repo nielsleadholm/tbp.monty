@@ -117,7 +117,12 @@ class EvidenceSlopeTracker:
         """Returns the ages of all hypotheses."""
         return self._hyp_age
 
-    def update(self, values: npt.NDArray[np.float64], num_channels: int = 1) -> None:
+    def update(
+        self,
+        values: npt.NDArray[np.float64],
+        num_channels: int = 1,
+        clamped_mask: npt.NDArray[np.bool_] | None = None,
+    ) -> None:
         """Updates all hypotheses with new evidence values.
 
         Args:
@@ -125,6 +130,12 @@ class EvidenceSlopeTracker:
             num_channels: Number of input channels that contributed to this step's
                 evidence. Recorded alongside `values` in a parallel buffer and used by
                 `calculate_slopes` to normalize per-step diffs. Defaults to 1.
+            clamped_mask: Optional boolean mask of shape ``(N,)`` indicating
+                hypotheses whose evidence was intentionally clamped (e.g. out-of-model
+                null observations). For clamped hypotheses, the newly appended step
+                diff is set equal to their existing slope (keeping the mean slope
+                fixed without distorting the next step's diff), and their age is not
+                incremented.
 
         Raises:
             ValueError: If the number of values doesn't match the number of hypotheses.
@@ -133,6 +144,12 @@ class EvidenceSlopeTracker:
             raise ValueError(
                 f"Expected {self.total_size()} values, but got {len(values)}"
             )
+
+        prev_slopes = (
+            self.calculate_slopes()
+            if clamped_mask is not None and np.any(clamped_mask)
+            else None
+        )
 
         # Shift evidence buffer by one step
         self._evidence_buffer[:, :-1] = self._evidence_buffer[:, 1:]
@@ -144,8 +161,22 @@ class EvidenceSlopeTracker:
         self._channels_buffer[:-1] = self._channels_buffer[1:]
         self._channels_buffer[-1] = num_channels
 
-        # Increment age
-        self._hyp_age += 1
+        if clamped_mask is not None and prev_slopes is not None:
+            has_slope = clamped_mask & ~np.isnan(prev_slopes)
+            if np.any(has_slope):
+                # Shift historical entries down by (existing_slope * num_channels) so
+                # the appended diff equals existing_slope while the latest slot still
+                # stores the exact current evidence for the next step's diff.
+                self._evidence_buffer[has_slope, :-1] -= (
+                    prev_slopes[has_slope, np.newaxis] * num_channels
+                )
+            no_slope = clamped_mask & np.isnan(prev_slopes)
+            if np.any(no_slope):
+                self._evidence_buffer[no_slope, -2] = np.nan
+            self._hyp_age[~clamped_mask] += 1
+        else:
+            # Increment age
+            self._hyp_age += 1
 
     def calculate_slopes(self) -> npt.NDArray[np.float64]:
         """Computes the average per-channel slope of all hypotheses.

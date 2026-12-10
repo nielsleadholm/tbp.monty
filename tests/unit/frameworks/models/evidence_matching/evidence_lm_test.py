@@ -1257,9 +1257,10 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         )
 
     def test_null_observation_two_zone_cull_and_taper(self) -> None:
-        # With voxel_size=0.05 and max_match_distance=0.25:
-        #   - d <= 0.05 -> culled
-        #   - 0.05 < d < 0.25 -> tapered linearly from -5.0 to 0.0
+        # With voxel_size=0.05 (cull_distance=voxel_size/2=0.025) and
+        # max_match_distance=0.25:
+        #   - d <= 0.025 -> culled
+        #   - 0.025 < d < 0.25 -> tapered linearly from -5.0 to 0.0
         #   - d >= 0.25 -> clamped (0.0)
         lm = self._build_i_vs_dotless_i_lm()
         for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
@@ -1269,17 +1270,17 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         count_i_before = lm._hypotheses["new_object1"].count
         ev_i_before = lm._hypotheses["new_object1"].evidence.copy()
         mlh_idx = int(np.argmax(ev_i_before))
-        # Offset by 0.15 from the dot -> halfway between 0.05 (cull) and 0.25 (0)!
+        # Offset by 0.1375 from the dot -> halfway between 0.025 (cull) and 0.25 (0)!
         # Should NOT cull aligned 'i' hyps, but SHOULD taper their evidence by -2.5.
         null_taper_msg = NullMessage(
-            location=np.array([0.15, 4.5, 0.0]),
+            location=np.array([0.1375, 4.5, 0.0]),
             sender_id="patch",
             info={"voxel_size": 0.05},
         )
         lm.add_lm_processing_to_buffer_stats(lm_processed=True)
         lm.matching_step(self.ctx, [null_taper_msg])
         self.assertEqual(lm._hypotheses["new_object1"].count, count_i_before)
-        # Top 'i' MLH was at d=0.15 -> taper=(0.25-0.15)/(0.25-0.05)=0.5 -> -2.5!
+        # Top 'i' MLH was at d=0.1375 -> taper=(0.25-0.1375)/(0.25-0.025)=0.5 -> -2.5!
         self.assertAlmostEqual(
             float(ev_i_before[mlh_idx])
             - float(lm._hypotheses["new_object1"].evidence[mlh_idx]),

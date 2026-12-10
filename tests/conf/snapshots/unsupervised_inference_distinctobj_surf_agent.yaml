@@ -59,7 +59,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           - object_coverage
           - min_depth
           - mean_depth
@@ -69,7 +70,7 @@ experiment:
           sensor_module_id: patch
           save_raw_obs: false
           delta_thresholds:
-            on_object: 0
+            center_on_object: 0
             distance: 0.01
           is_surface_sm: true
           noise_params:
@@ -91,7 +92,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
           noise_params:
             features:
@@ -105,7 +107,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
           noise_params:
             features:
@@ -119,7 +122,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
           noise_params:
             features:
@@ -133,7 +137,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
           noise_params:
             features:
@@ -147,7 +152,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
           noise_params:
             features:
@@ -161,7 +167,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
           noise_params:
             features:
@@ -405,7 +412,8 @@ constants:
   default_sensor_features:
   - pose_vectors
   - pose_fully_defined
-  - on_object
+  - center_on_object
+  - patch_on_object
   - hsv
   - principal_curvatures_log
   min_eval_steps: 20

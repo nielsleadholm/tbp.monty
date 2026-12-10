@@ -5,7 +5,8 @@ sensor_module_0:
   features:
   - pose_vectors
   - pose_fully_defined
-  - on_object
+  - center_on_object
+  - patch_on_object
   - object_coverage
   - min_depth
   - mean_depth
@@ -15,7 +16,7 @@ sensor_module_0:
   sensor_module_id: patch
   save_raw_obs: false
   delta_thresholds:
-    on_object: 0
+    center_on_object: 0
     distance: 0.01
   is_surface_sm: true
   noise_params:

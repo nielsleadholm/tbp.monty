@@ -6,7 +6,8 @@ sensor_module_0:
   features:
   - pose_vectors
   - pose_fully_defined
-  - on_object
+  - center_on_object
+  - patch_on_object
   - principal_curvatures_log
   save_raw_obs: false
   pc1_is_pc2_threshold: 1

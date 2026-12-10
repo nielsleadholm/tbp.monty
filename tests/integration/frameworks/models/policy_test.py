@@ -1189,7 +1189,12 @@ class JumpToGoalTest(ParametrizedTestCase):
         )
         self.sensor_module = CameraSM(
             sensor_module_id=JUMP_SENSOR_ID,
-            features=["on_object", "object_coverage", "pose_vectors"],
+            features=[
+                "center_on_object",
+                "patch_on_object",
+                "object_coverage",
+                "pose_vectors",
+            ],
         )
         self.depth_to_3d = DepthTo3DLocations(
             agent_id=JUMP_AGENT_ID,

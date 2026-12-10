@@ -6,7 +6,7 @@ sensor_module_0:
   features: ${constants.default_sensor_features}
   save_raw_obs: false
   delta_thresholds:
-    on_object: 0
+    center_on_object: 0
     distance: 0.01
   noise_params: ${constants.default_all_noise_params}
 sensor_module_1:
@@ -15,7 +15,7 @@ sensor_module_1:
   features: ${constants.default_sensor_features}
   save_raw_obs: false
   delta_thresholds:
-    on_object: 0
+    center_on_object: 0
     distance: 0.01
   noise_params: ${constants.default_all_noise_params}
 sensor_module_2:
@@ -24,7 +24,7 @@ sensor_module_2:
   features: ${constants.default_sensor_features}
   save_raw_obs: false
   delta_thresholds:
-    on_object: 0
+    center_on_object: 0
     distance: 0.01
   noise_params: ${constants.default_all_noise_params}
 sensor_module_3:
@@ -33,7 +33,7 @@ sensor_module_3:
   features: ${constants.default_sensor_features}
   save_raw_obs: false
   delta_thresholds:
-    on_object: 0
+    center_on_object: 0
     distance: 0.01
   noise_params: ${constants.default_all_noise_params}
 sensor_module_4:
@@ -42,7 +42,7 @@ sensor_module_4:
   features: ${constants.default_sensor_features}
   save_raw_obs: false
   delta_thresholds:
-    on_object: 0
+    center_on_object: 0
     distance: 0.01
   noise_params: ${constants.default_all_noise_params}
 sensor_module_5:

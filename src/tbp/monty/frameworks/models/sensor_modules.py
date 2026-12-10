@@ -128,7 +128,8 @@ class ObservationProcessor:
     ]
 
     POSSIBLE_FEATURES: ClassVar[list[str]] = [
-        "on_object",
+        "center_on_object",
+        "patch_on_object",
         "object_coverage",
         "min_depth",
         "mean_depth",
@@ -218,8 +219,11 @@ class ObservationProcessor:
             )
 
         x, y, z, semantic_id = obs_3d[center_id]
-        on_object = semantic_id > 0
-        if on_object or (self._is_surface_sm and features["object_coverage"] > 0):
+        center_on_object = semantic_id > 0
+        patch_on_object = bool(np.any(obs_3d[:, 3] > 0))
+        if center_on_object or (
+            self._is_surface_sm and features["object_coverage"] > 0
+        ):
             (
                 features,
                 morphological_features,
@@ -238,8 +242,10 @@ class ObservationProcessor:
             valid_signals = False
             morphological_features = {}
 
-        if "on_object" in self._features:
-            morphological_features["on_object"] = float(on_object)
+        if "center_on_object" in self._features:
+            morphological_features["center_on_object"] = float(center_on_object)
+        if "patch_on_object" in self._features:
+            morphological_features["patch_on_object"] = float(patch_on_object)
 
         # Sensor module returns features at a location in the form of a Message class.
         percept = Message(
@@ -248,7 +254,7 @@ class ObservationProcessor:
             non_morphological_features=features,
             confidence=1.0,
             pass_message=True,
-            process_features_in_lm=on_object and valid_signals,
+            process_features_in_lm=center_on_object and valid_signals,
             sender_id=self._sensor_module_id,
             sender_type="SM",
         )

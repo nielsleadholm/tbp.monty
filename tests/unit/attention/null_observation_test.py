@@ -30,14 +30,18 @@ def _sm_percept(
     *,
     process_features_in_lm: bool = True,
     on_object: bool = True,
+    patch_on_object: bool | None = None,
     sender_id: str = "patch",
 ) -> Message:
+    if patch_on_object is None:
+        patch_on_object = on_object
     return Message(
         location=location,
         morphological_features={
             "pose_vectors": SurfacePoseVectors(np.eye(3)),
             "pose_fully_defined": True,
-            "on_object": float(on_object),
+            "center_on_object": float(on_object),
+            "patch_on_object": float(patch_on_object),
         },
         non_morphological_features={},
         confidence=1.0,
@@ -340,3 +344,33 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         self.assertIsNotNone(result)
         assert result is not None
         self.assertTrue(result[0].is_null())
+
+    def test_patch_on_object_edge_graze_suppresses_null_and_clears_tag(self) -> None:
+        # Center pixel missed the object (center_on_object=False, far void loc),
+        # but object elements are still visible in the patch (patch_on_object=True).
+        grid = VoxelGrid(
+            voxel_size=0.005,
+            voxels=[(0, 0, 10)],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
+        )
+        telemetry = DefaultAttentionSystemTelemetry()
+        percepts = [
+            _sm_percept(
+                np.array([0.0, 0.0, 800.0]),
+                process_features_in_lm=False,
+                on_object=False,
+                patch_on_object=True,
+                sender_id="patch",
+            )
+        ]
+
+        result = TopDownNullObservationPolicy()(grid, percepts, telemetry=telemetry)
+
+        self.assertIsNone(result)
+        self.assertTrue(grid.top_down_voxels().empty)
+        events = telemetry.state_dict()["null_observations"]
+        self.assertEqual(len(events), 1)
+        self.assertFalse(events[0]["hit"])
+        self.assertTrue(events[0]["patch_hit"])
+        self.assertFalse(events[0]["occluded"])

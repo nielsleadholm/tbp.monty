@@ -464,18 +464,19 @@ class BurstSamplingHypothesesUpdater:
         and evaluates each retained hypothesis's L2 distance ``d`` to the nearest
         stored node of ``input_channel``:
           - ``d <= cull_radius`` (``cull_distance`` if given, else
-            ``max_match_distance / 2``, i.e. 5 mm): hypothesis is force-culled.
-          - ``cull_radius < d < max_match_distance`` (5 mm to 10 mm): evidence
+            ``max_match_distance / 4``, i.e. 2.5 mm): hypothesis is force-culled.
+          - ``cull_radius < d < max_match_distance`` (2.5 mm to 10 mm): evidence
             drops linearly from ``-null_observation_penalty`` (-5.0) at
             ``cull_radius`` to ``0.0`` at ``max_match_distance``.
-          - ``d >= max_match_distance``: evidence is left unchanged (clamped).
+          - ``d >= max_match_distance``: evidence and slope are left unchanged
+            (clamped).
 
         Args:
             hypotheses: Already-displaced hypothesis space for ``graph_id``.
             graph_id: Identifier of the graph being updated.
             input_channel: Sensor channel for the null observation.
-            cull_distance: Optional inner L2 cull radius (e.g. attention voxel
-                size). Defaults to ``max_match_distance / 2``.
+            cull_distance: Optional inner L2 cull radius (e.g. half the attention
+                voxel size). Defaults to ``max_match_distance / 4``.
 
         Returns:
             Tuple of updated hypotheses (or None if ``input_channel`` is not stored
@@ -534,7 +535,7 @@ class BurstSamplingHypothesesUpdater:
             )
             taper_radius = self._hypotheses_displacer.max_match_distance
             cull_radius = (
-                taper_radius / 2.0 if cull_distance is None else cull_distance
+                taper_radius / 4.0 if cull_distance is None else cull_distance
             )
 
             cull_mask = dists <= cull_radius
@@ -548,9 +549,11 @@ class BurstSamplingHypothesesUpdater:
             if len(surviving_local_ids) == 0:
                 surviving = Hypotheses.empty()
                 null_penalized_ids = np.array([], dtype=np.int_)
+                clamped_mask = np.array([], dtype=bool)
                 mlh_prediction_error = 1.0
             else:
                 surv_dists = dists[surviving_local_ids]
+                clamped_mask = surv_dists >= taper_radius
                 if taper_radius > cull_radius:
                     taper = np.clip(
                         (taper_radius - surv_dists) / (taper_radius - cull_radius),
@@ -576,10 +579,11 @@ class BurstSamplingHypothesesUpdater:
         else:
             null_removed_ids = np.array([], dtype=np.int_)
             null_penalized_ids = np.array([], dtype=np.int_)
+            clamped_mask = np.array([], dtype=bool)
             surviving = Hypotheses.empty()
             mlh_prediction_error = 1.0
 
-        tracker.update(surviving.evidence, num_channels=1)
+        tracker.update(surviving.evidence, num_channels=1, clamped_mask=clamped_mask)
         all_removed_ids = np.sort(
             np.concatenate([slope_removed_ids, null_removed_ids]).astype(np.int_)
         )

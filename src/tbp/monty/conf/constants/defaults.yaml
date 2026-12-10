@@ -9,7 +9,8 @@ default_all_noise_params:
 default_sensor_features:
   - pose_vectors
   - pose_fully_defined
-  - on_object
+  - center_on_object
+  - patch_on_object
   - hsv
   - principal_curvatures_log
 

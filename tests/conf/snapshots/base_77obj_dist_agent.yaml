@@ -63,12 +63,13 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           - object_coverage
           - hsv
           - principal_curvatures_log
           delta_thresholds:
-            on_object: 0
+            center_on_object: 0
             n_steps: 20
             hsv:
             - 0.1
@@ -90,7 +91,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
         sensor_module_3:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
@@ -99,7 +101,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
         sensor_module_4:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
@@ -108,7 +111,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
         sensor_module_5:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
@@ -117,7 +121,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
         sensor_module_6:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
@@ -126,7 +131,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
         sensor_module_7:
           _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
@@ -135,7 +141,8 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - on_object
+          - center_on_object
+          - patch_on_object
           save_raw_obs: false
       sm_to_agent_dict:
         patch: agent_id_0
@@ -439,7 +446,8 @@ constants:
   default_sensor_features:
   - pose_vectors
   - pose_fully_defined
-  - on_object
+  - center_on_object
+  - patch_on_object
   - hsv
   - principal_curvatures_log
   min_eval_steps: 20

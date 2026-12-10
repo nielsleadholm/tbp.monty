@@ -885,7 +885,10 @@ class PolicyPlot:
             for current_obs in self.detailed_stats[str(self.episode)][
                 "SM_" + str(self.lm_index)
             ]["processed_observations"]:
-                self.tangential_steps_mask.append(current_obs["features"]["on_object"])
+                feats = current_obs["features"]
+                self.tangential_steps_mask.append(
+                    feats.get("center_on_object", feats.get("on_object", False))
+                )
 
         # Get the *locations* associated with tangential movements
         self.tangential_locs = sm_locs[np.where(self.tangential_steps_mask)]

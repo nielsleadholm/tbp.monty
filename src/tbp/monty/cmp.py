@@ -215,17 +215,29 @@ class Message:
             case _:
                 raise ValueError("Message does not have SurfacePoseVectors")
 
-    def get_on_object(self):
-        """Return whether we think we are on the object or not.
-
-        This is currently used in the policy to stay on the object.
-        """
+    def get_center_on_object(self):
+        """Return whether the center of the sensor patch is on the object."""
+        if "center_on_object" in self.morphological_features:
+            return self.morphological_features["center_on_object"]
         if "on_object" in self.morphological_features:
             return self.morphological_features["on_object"]
 
         # TODO: Use depth values to estimate on_object (either threshold or large
         # displacement)
         return True
+
+    def get_on_object(self):
+        """Return whether we think we are on the object or not.
+
+        This is currently used in the policy to stay on the object.
+        """
+        return self.get_center_on_object()
+
+    def get_patch_on_object(self):
+        """Return whether any element of the sensor patch is on an object."""
+        if "patch_on_object" in self.morphological_features:
+            return self.morphological_features["patch_on_object"]
+        return self.get_center_on_object()
 
     def _check_all_attributes(self):
         assert "pose_vectors" in self.morphological_features, (
@@ -435,8 +447,24 @@ class NullMessage(Message):
         """Return True because this message represents a null observation."""
         return True
 
+    def get_center_on_object(self) -> bool:
+        """Null observations are never on an object.
+
+        Returns:
+            Always False.
+        """
+        return False
+
     def get_on_object(self) -> bool:
         """Null observations are never on an object.
+
+        Returns:
+            Always False.
+        """
+        return False
+
+    def get_patch_on_object(self) -> bool:
+        """Null observations never have object elements visible in the patch.
 
         Returns:
             Always False.
