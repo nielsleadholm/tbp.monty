@@ -460,9 +460,9 @@ class BurstSamplingHypothesesUpdater:
     ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
         """Apply the two-zone null-observation rule to already-displaced hypotheses.
 
-        Runs slope-based deletion as on a normal step, samples no new hypotheses,
-        and evaluates each retained hypothesis's L2 distance ``d`` to the nearest
-        stored node of ``input_channel``:
+        Does not run slope-based deletion or sample new hypotheses; evaluates each
+        hypothesis's L2 distance ``d`` to the nearest stored node of
+        ``input_channel``:
           - ``d <= cull_radius`` (``cull_distance`` if given, else
             ``max_match_distance / 4``, i.e. 2.5 mm): hypothesis is force-culled.
           - ``cull_radius < d < max_match_distance`` (2.5 mm to 10 mm): evidence
@@ -518,75 +518,51 @@ class BurstSamplingHypothesesUpdater:
         if tracker.total_size() == 0:
             tracker.add_hyp(hypotheses.count)
 
-        hypotheses_selection = tracker.select_hypotheses(
-            slope_threshold=self.deletion_trigger_slope,
+        dists = self._hypotheses_displacer.nearest_node_distances(
+            hypotheses, graph_id, input_channel
         )
-        slope_removed_ids = hypotheses_selection.ids_to_remove
-        retained_orig_ids = hypotheses_selection.ids_to_retain
-        retained = self._sample_existing_hypotheses(
-            hypotheses_selection=hypotheses_selection,
-            hypotheses=hypotheses,
-            tracker=tracker,
-        )
+        taper_radius = self._hypotheses_displacer.max_match_distance
+        cull_radius = taper_radius / 4.0 if cull_distance is None else cull_distance
 
-        if retained.count > 0:
-            dists = self._hypotheses_displacer.nearest_node_distances(
-                retained, graph_id, input_channel
-            )
-            taper_radius = self._hypotheses_displacer.max_match_distance
-            cull_radius = (
-                taper_radius / 4.0 if cull_distance is None else cull_distance
-            )
+        cull_mask = dists <= cull_radius
+        null_removed_ids = np.flatnonzero(cull_mask).astype(int)
+        surviving_local_ids = np.flatnonzero(~cull_mask).astype(int)
 
-            cull_mask = dists <= cull_radius
-            null_remove_local_ids = np.flatnonzero(cull_mask).astype(int)
-            surviving_local_ids = np.flatnonzero(~cull_mask).astype(int)
-            null_removed_ids = retained_orig_ids[null_remove_local_ids]
+        if len(null_removed_ids) > 0:
+            tracker.remove_hyp(null_removed_ids)
 
-            if len(null_remove_local_ids) > 0:
-                tracker.remove_hyp(null_remove_local_ids)
-
-            if len(surviving_local_ids) == 0:
-                surviving = Hypotheses.empty()
-                null_penalized_ids = np.array([], dtype=np.int_)
-                clamped_mask = np.array([], dtype=bool)
-                mlh_prediction_error = 1.0
-            else:
-                surv_dists = dists[surviving_local_ids]
-                clamped_mask = surv_dists >= taper_radius
-                if taper_radius > cull_radius:
-                    taper = np.clip(
-                        (taper_radius - surv_dists) / (taper_radius - cull_radius),
-                        0.0,
-                        1.0,
-                    )
-                else:
-                    taper = np.zeros_like(surv_dists)
-                penalties = taper * self.null_observation_penalty
-                surviving_evidence = retained.evidence[surviving_local_ids] - penalties
-                surviving_orig_ids = retained_orig_ids[surviving_local_ids]
-                null_penalized_ids = surviving_orig_ids[penalties > 0]
-                surviving = Hypotheses(
-                    locations=retained.locations[surviving_local_ids],
-                    poses=retained.poses[surviving_local_ids],
-                    evidence=surviving_evidence,
-                    possible=retained.possible[surviving_local_ids],
-                )
-                mlh_matches = np.flatnonzero(surviving_orig_ids == pre_mlh_id)
-                mlh_prediction_error = (
-                    float(taper[mlh_matches[0]]) if len(mlh_matches) > 0 else 1.0
-                )
-        else:
-            null_removed_ids = np.array([], dtype=np.int_)
+        if len(surviving_local_ids) == 0:
+            surviving = Hypotheses.empty()
             null_penalized_ids = np.array([], dtype=np.int_)
             clamped_mask = np.array([], dtype=bool)
-            surviving = Hypotheses.empty()
             mlh_prediction_error = 1.0
+        else:
+            surv_dists = dists[surviving_local_ids]
+            clamped_mask = surv_dists >= taper_radius
+            if taper_radius > cull_radius:
+                taper = np.clip(
+                    (taper_radius - surv_dists) / (taper_radius - cull_radius),
+                    0.0,
+                    1.0,
+                )
+            else:
+                taper = np.zeros_like(surv_dists)
+            penalties = taper * self.null_observation_penalty
+            surviving_evidence = hypotheses.evidence[surviving_local_ids] - penalties
+            null_penalized_ids = surviving_local_ids[penalties > 0]
+            surviving = Hypotheses(
+                locations=hypotheses.locations[surviving_local_ids],
+                poses=hypotheses.poses[surviving_local_ids],
+                evidence=surviving_evidence,
+                possible=hypotheses.possible[surviving_local_ids],
+            )
+            mlh_matches = np.flatnonzero(surviving_local_ids == pre_mlh_id)
+            mlh_prediction_error = (
+                float(taper[mlh_matches[0]]) if len(mlh_matches) > 0 else 1.0
+            )
 
         tracker.update(surviving.evidence, num_channels=1, clamped_mask=clamped_mask)
-        all_removed_ids = np.sort(
-            np.concatenate([slope_removed_ids, null_removed_ids]).astype(np.int_)
-        )
+        all_removed_ids = null_removed_ids
 
         if self.include_telemetry:
             telemetry = asdict(

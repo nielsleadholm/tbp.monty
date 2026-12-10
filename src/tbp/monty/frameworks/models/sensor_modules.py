@@ -220,7 +220,11 @@ class ObservationProcessor:
 
         x, y, z, semantic_id = obs_3d[center_id]
         center_on_object = semantic_id > 0
-        patch_on_object = bool(np.any(obs_3d[:, 3] > 0))
+        on_object_mask = obs_3d[:, 3] > 0
+        patch_on_object = bool(np.any(on_object_mask))
+        patch_min_depth = (
+            float(np.min(depth_feat[on_object_mask])) if patch_on_object else None
+        )
         if center_on_object or (
             self._is_surface_sm and features["object_coverage"] > 0
         ):
@@ -257,6 +261,7 @@ class ObservationProcessor:
             process_features_in_lm=center_on_object and valid_signals,
             sender_id=self._sensor_module_id,
             sender_type="SM",
+            patch_min_depth=patch_min_depth,
         )
         # This is just for logging! Do not use _ attributes for matching
         percept._semantic_id = semantic_id

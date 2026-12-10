@@ -113,6 +113,50 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
                 return True
         return False
 
+    @staticmethod
+    def _is_patch_hit(
+        target_center: npt.NDArray[np.float64],
+        voxel_size: float,
+        percepts: Sequence[Message | None],
+        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None,
+    ) -> bool:
+        """Return True if any off-center SM sees object pixels near/in front of target.
+
+        When a sensor's center pixel misses an object edge
+        (``not get_center_on_object()``) yet ``get_patch_on_object()`` is True,
+        suppress null emission only when the closest visible object pixel is not
+        strictly behind the 3x3x3 top-down attention cube
+        (``patch_min_depth <= d_goal + 1.5 * voxel_size``). If depth or sensor
+        position is unavailable, falls back to treating ``patch_on_object`` as a hit.
+
+        Returns:
+            True if an off-center patch sees object surface near or in front of
+            ``target_center``.
+        """
+        depth_margin = 1.5 * voxel_size
+        for percept in percepts:
+            if (
+                percept is None
+                or not percept.is_from_sm()
+                or percept.get_center_on_object()
+                or not percept.get_patch_on_object()
+            ):
+                continue
+            min_depth = percept.get_patch_min_depth()
+            cam_pos = (
+                sensor_positions.get(percept.sender_id)
+                if sensor_positions
+                else None
+            )
+            if min_depth is None or cam_pos is None:
+                return True
+            d_goal = float(
+                np.linalg.norm(target_center - np.asarray(cam_pos, dtype=np.float64))
+            )
+            if min_depth <= d_goal + depth_margin:
+                return True
+        return False
+
     def __call__(
         self,
         voxel_grid: VoxelGrid,
@@ -141,21 +185,19 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
         else:
             hit = False
 
-        # If a sensor's center pixel missed (so its 3D location is void/clipped)
-        # but object elements are still visible somewhere in its patch FOV, do
-        # not treat the observation as empty space (e.g. edge-grazing on thin
-        # objects).
-        patch_hit = (not hit) and any(
-            p is not None
-            and p.is_from_sm()
-            and not p.get_center_on_object()
-            and p.get_patch_on_object()
-            for p in percepts
-        )
-
         target = td["weight"].idxmax()
         weight = float(td.loc[target, "weight"])
         center = voxel_grid.voxel_centers([target])[0]
+
+        # If a sensor's center pixel missed (so its 3D location is void/clipped)
+        # but object elements are still visible in its patch FOV at or in front of
+        # the attended depth, do not treat the observation as empty space.
+        patch_hit = (not hit) and self._is_patch_hit(
+            target_center=center,
+            voxel_size=voxel_grid.voxel_size,
+            percepts=percepts,
+            sensor_positions=sensor_positions,
+        )
         occluded = (not hit) and (not patch_hit) and self._is_occluded(
             target_center=center,
             voxel_size=voxel_grid.voxel_size,

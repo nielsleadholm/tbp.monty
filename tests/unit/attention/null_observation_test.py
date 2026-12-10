@@ -31,6 +31,7 @@ def _sm_percept(
     process_features_in_lm: bool = True,
     on_object: bool = True,
     patch_on_object: bool | None = None,
+    patch_min_depth: float | None = None,
     sender_id: str = "patch",
 ) -> Message:
     if patch_on_object is None:
@@ -49,6 +50,7 @@ def _sm_percept(
         sender_id=sender_id,
         sender_type="SM",
         process_features_in_lm=process_features_in_lm,
+        patch_min_depth=patch_min_depth,
     )
 
 
@@ -374,3 +376,68 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         self.assertFalse(events[0]["hit"])
         self.assertTrue(events[0]["patch_hit"])
         self.assertFalse(events[0]["occluded"])
+
+    def test_patch_on_object_far_behind_goal_still_emits_null(self) -> None:
+        # Target voxel (0, 0, 10) center at z=0.0525; camera at z=0 -> d_goal=52.5mm.
+        # Patch sees surface far behind goal (patch_min_depth=135mm > 52.5 + 7.5mm) ->
+        # NOT a patch hit -> emits NullMessage!
+        grid = VoxelGrid(
+            voxel_size=0.005,
+            voxels=[(0, 0, 10)],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
+        )
+        telemetry = DefaultAttentionSystemTelemetry()
+        percepts = [
+            _sm_percept(
+                np.array([0.0025, 0.0025, 800.0]),
+                process_features_in_lm=False,
+                on_object=False,
+                patch_on_object=True,
+                patch_min_depth=0.135,
+                sender_id="patch",
+            )
+        ]
+        sensor_positions = {"patch": np.array([0.0025, 0.0025, 0.0])}
+
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, telemetry=telemetry, sensor_positions=sensor_positions
+        )
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertTrue(result[0].is_null())
+        events = telemetry.state_dict()["null_observations"]
+        self.assertFalse(events[0]["hit"])
+        self.assertFalse(events[0]["patch_hit"])
+        self.assertFalse(events[0]["occluded"])
+
+    def test_patch_on_object_at_goal_depth_suppresses_null(self) -> None:
+        # Same setup (d_goal=52.5mm), but patch sees surface edge at 55mm
+        # (<= 52.5 + 7.5mm) -> patch_hit=True -> suppresses NullMessage.
+        grid = VoxelGrid(
+            voxel_size=0.005,
+            voxels=[(0, 0, 10)],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
+        )
+        telemetry = DefaultAttentionSystemTelemetry()
+        percepts = [
+            _sm_percept(
+                np.array([0.0025, 0.0025, 800.0]),
+                process_features_in_lm=False,
+                on_object=False,
+                patch_on_object=True,
+                patch_min_depth=0.055,
+                sender_id="patch",
+            )
+        ]
+        sensor_positions = {"patch": np.array([0.0025, 0.0025, 0.0])}
+
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, telemetry=telemetry, sensor_positions=sensor_positions
+        )
+
+        self.assertIsNone(result)
+        events = telemetry.state_dict()["null_observations"]
+        self.assertTrue(events[0]["patch_hit"])

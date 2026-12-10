@@ -1275,3 +1275,38 @@ class BurstSamplingNullObservationTest(TestCase):
         # Next regular step (+1.0 real evidence) still yields exact +1.0 slope
         tracker.update(updated.evidence + 1.0, num_channels=1)
         self.assertAlmostEqual(tracker.calculate_slopes()[2], 1.0, places=6)
+
+    def test_null_observation_skips_slope_based_deletion(self) -> None:
+        updater, _ = self._make_updater(
+            include_telemetry=False,
+            null_observation_penalty=5.0,
+            max_match_distance=0.01,
+        )
+        # Clamped hypothesis with age >= min_age and slope < deletion_trigger_slope
+        # should NOT be slope-deleted during a null observation step.
+        hyps = Hypotheses(
+            evidence=np.array([5.0, 5.0]),
+            locations=np.zeros((2, 3)),
+            poses=np.tile(np.eye(3), (2, 1, 1)),
+            possible=np.array([True, False]),
+        )
+        tracker = EvidenceSlopeTracker(window_size=10, min_age=3)
+        tracker.add_hyp(2)
+        for ev in [5.0, 5.0, 5.0, 5.0]:
+            tracker.update(np.full(2, ev), num_channels=1)
+        updater.evidence_slope_trackers["obj0"] = tracker
+
+        updater._hypotheses_displacer = Mock()
+        updater._hypotheses_displacer.max_match_distance = 0.01
+        updater._hypotheses_displacer.nearest_node_distances = Mock(
+            return_value=np.array([0.050, 0.001])
+        )
+
+        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+
+        assert updated is not None
+        assert telemetry is not None
+        # Only hyp 1 (d=1mm <= 2.5mm) is culled; clamped hyp 0 survives despite 0 slope
+        self.assertEqual(updated.count, 1)
+        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([1]))
+        np.testing.assert_allclose(updated.evidence, np.array([5.0]))

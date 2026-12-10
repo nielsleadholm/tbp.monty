@@ -66,6 +66,7 @@ class Message:
         sender_id: str,
         sender_type: Literal["SM", "LM"],
         process_features_in_lm: bool,
+        patch_min_depth: float | None = None,
     ):
         """Initialize a message."""
         self.location = location
@@ -77,6 +78,7 @@ class Message:
         self.sender_id = sender_id
         self.sender_type = sender_type
         self.process_features_in_lm = process_features_in_lm
+        self.patch_min_depth = patch_min_depth
         self._set_allowable_sender_types()
         if self.process_features_in_lm:
             self._check_all_attributes()
@@ -238,6 +240,13 @@ class Message:
         if "patch_on_object" in self.morphological_features:
             return self.morphological_features["patch_on_object"]
         return self.get_center_on_object()
+
+    def get_patch_min_depth(self) -> float | None:
+        """Return minimum depth among on-object pixels in the patch, if known."""
+        if self.patch_min_depth is not None:
+            return self.patch_min_depth
+        min_depth = self.non_morphological_features.get("min_depth")
+        return float(min_depth) if min_depth is not None else None
 
     def _check_all_attributes(self):
         assert "pose_vectors" in self.morphological_features, (
