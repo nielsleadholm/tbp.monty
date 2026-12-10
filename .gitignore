@@ -146,3 +146,6 @@ outputs/
 
 # MuJoCo
 MUJOCO_LOG.TXT
+
+# Local null-observation analysis & plotting outputs
+tools/null_observation_demo/output/
