@@ -20,6 +20,7 @@ Default systems loaded from ``--results-dir`` (ignoring ``backup/``):
   3. ``Null v11``: ``null_obs_v11_7sm_hexagon.csv``
   4. ``Null v12``: ``null_obs_v12_patch_use_and_better_culling.csv``
   5. ``Null v13``: ``null_obs_v13_extra_depth_checks_skip_hypothesis_pruning.csv``
+  6. ``Null v14``: ``null_obs_v14_gate_null_evidence_with_age.csv``
 
 Generates four figures plus CSV summary tables in ``--output-dir``:
   - ``01_overall_vs_best.png``: Overall mean across all matched benchmarks,
@@ -27,7 +28,7 @@ Generates four figures plus CSV summary tables in ``--output-dir``:
   - ``02_suite_breakdown_vs_best.png``: Mean performance per benchmark suite,
     anchored at ``0`` for the top-performing system within each suite.
   - ``03_per_benchmark_distributions.png``: Distribution of per-benchmark gaps
-    relative to each benchmark's best system across all 5 systems.
+    relative to each benchmark's best system across all systems.
   - ``04_ycb_per_benchmark_table.png``: Side-by-side visual matrix of raw
     Accuracy, Matching Steps, and Rotation Error on all YCB benchmarks
     (including runs with a missing/timed-out condition clearly marked N/A).
@@ -59,6 +60,7 @@ DEFAULT_SYSTEMS: list[tuple[str, str]] = [
     ("Null v11", "null_obs_v11_7sm_hexagon.csv"),
     ("Null v12", "null_obs_v12_patch_use_and_better_culling.csv"),
     ("Null v13", "null_obs_v13_extra_depth_checks_skip_hypothesis_pruning.csv"),
+    ("Null v14", "null_obs_v14_gate_null_evidence_with_age.csv"),
 ]
 
 SYSTEM_COLORS = {
@@ -67,6 +69,7 @@ SYSTEM_COLORS = {
     "Null v11": "#E76F51",  # terracotta orange
     "Null v12": "#2A9D8F",  # teal
     "Null v13": "#1D3557",  # deep navy
+    "Null v14": "#7B2CBF",  # royal purple
 }
 
 CATEGORY_ORDER = ["YCB-10sim", "YCB-77", "YCB-10dist", "Unsupervised", "COWS"]
@@ -426,7 +429,7 @@ def plot_suite_breakdown_vs_best(
         METRIC_SPECS[4],
     ]
     groups = ["All"] + CATEGORY_ORDER
-    bar_w = 0.155
+    bar_w = 0.80 / len(sys_names)
 
     fig, axes = plt.subplots(2, 2, figsize=(16.5, 10.0), dpi=200)
 
@@ -786,7 +789,7 @@ def plot_ycb_per_benchmark_matrix(
         for b in all_b
         if any(tok in b for tok in ("10simobj", "77obj", "10distinctobj"))
         and "5lms" not in b
-        and sum(b in cleaned[s].index for s in sys_names) >= 4
+        and sum(b in cleaned[s].index for s in sys_names) >= len(sys_names) - 1
     ]
     cat_rank = {"YCB-10sim": 0, "YCB-77": 1, "YCB-10dist": 2}
     ycb_b.sort(key=lambda b: (cat_rank[categorize_benchmark(b)], b))
