@@ -58,6 +58,7 @@ import multiprocessing as mp
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -265,6 +266,54 @@ def evaluate_symmetry_declaration(
     }
 
 
+def evaluate_mlh_chamfer(
+    model_points: npt.NDArray[np.float64],
+    mlh_rotation_quat: npt.ArrayLike,
+    target_rotation_quat: npt.ArrayLike,
+    *,
+    pivot: npt.ArrayLike = DEFAULT_PIVOT,
+    center_mode: str = "origin",
+) -> dict[str, float]:
+    """Compute Chamfer distance between the model rotated by the MLH vs. ground truth.
+
+    Unlike geodesic rotation error, Chamfer distance is naturally invariant to
+    true geometric symmetries (e.g. a 180°-flipped box or cylinder scores ~1-3 mm)
+    while penalizing asymmetric pose errors (e.g. a mug handle pointing the wrong
+    way scores ~10 mm mean / ~21 mm p95).
+
+    Args:
+        model_points: Learned model point cloud, shape ``(N, 3)`` (meters).
+        mlh_rotation_quat: Predicted object rotation from the MLH as a
+            scalar-first ``(w, x, y, z)`` quaternion (e.g.
+            ``detected_rotation_quat`` or ``mlh["rotation"].inv().as_quat()``).
+        target_rotation_quat: Ground-truth object rotation as scalar-first
+            ``(w, x, y, z)`` quaternion.
+        pivot: 3D world position around which the object was learned and rotated
+            (default ``[0, 1.5, 0]``). Used when ``center_mode == "origin"``.
+        center_mode: ``"origin"`` or ``"centroid"``.
+
+    Returns:
+        Dictionary with ``mlh_chamfer_l2_mm``, ``mlh_chamfer_l2_sq_mm2``,
+        ``mlh_p95_l2_mm``, and ``mlh_hausdorff_l2_mm``.
+
+    Raises:
+        ValueError: If ``center_mode`` is not ``"origin"`` or ``"centroid"``.
+    """
+    mlh_rot = Rotation.from_quat(np.asarray(mlh_rotation_quat, dtype=np.float64))
+    target_rot = Rotation.from_quat(np.asarray(target_rotation_quat, dtype=np.float64))
+
+    pts = np.asarray(model_points, dtype=np.float64)
+    if center_mode == "origin":
+        pts_local = pts - np.asarray(pivot, dtype=np.float64)
+    elif center_mode == "centroid":
+        pts_local = pts - pts.mean(axis=0)
+    else:
+        raise ValueError(f"Unknown center_mode: {center_mode!r}")
+
+    cd = chamfer_distance(mlh_rot.apply(pts_local), target_rot.apply(pts_local))
+    return {f"mlh_{k}": v for k, v in cd.items()}
+
+
 # ---------------------------------------------------------------------------
 # Mode 1: Evaluate saved detailed JSON logs
 # ---------------------------------------------------------------------------
@@ -377,20 +426,28 @@ def evaluate_from_detailed_logs(
             "rotation_error_mlh": mlh_err,
             "symmetry_detected": sym_rots is not None,
         }
-        if (
-            sym_rots is not None
-            and target_obj in point_clouds
-            and target_quat is not None
-        ):
-            rec.update(
-                evaluate_symmetry_declaration(
-                    model_points=point_clouds[target_obj],
-                    symmetric_rotations=sym_rots,
-                    target_rotation_quat=target_quat,
-                    pivot=pivot,
-                    center_mode=center_mode,
+        if target_obj in point_clouds and target_quat is not None:
+            mlh_quat = lm_data.get("detected_rotation_quat")
+            if mlh_quat is not None:
+                rec.update(
+                    evaluate_mlh_chamfer(
+                        model_points=point_clouds[target_obj],
+                        mlh_rotation_quat=mlh_quat,
+                        target_rotation_quat=target_quat,
+                        pivot=pivot,
+                        center_mode=center_mode,
+                    )
                 )
-            )
+            if sym_rots is not None:
+                rec.update(
+                    evaluate_symmetry_declaration(
+                        model_points=point_clouds[target_obj],
+                        symmetric_rotations=sym_rots,
+                        target_rotation_quat=target_quat,
+                        pivot=pivot,
+                        center_mode=center_mode,
+                    )
+                )
         rows.append(rec)
 
     return pd.DataFrame(rows)
@@ -401,19 +458,21 @@ def evaluate_from_detailed_logs(
 # ---------------------------------------------------------------------------
 
 
-def _run_one_episode(args: tuple[str, int, dict, str, str]) -> dict[str, Any]:
-    """Run a single episode in a worker process and score any symmetry declaration.
+START_TIMEOUT_S = 90
+RUN_TIMEOUT_S = 1500
+MAX_ATTEMPTS = 3
 
-    Returns:
-        Per-episode metrics dictionary including Chamfer distance when symmetry
-        was detected.
-    """
+
+def _run_one_episode_to_file(
+    args: tuple[str, int, dict, str, str, Path, Path],
+) -> None:
+    """Run a single episode in an isolated child process and write JSON result."""
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
     logging.disable(logging.WARNING)
 
-    condition, ep_idx, ep_cfg, input_channel, center_mode = args
+    condition, ep_idx, ep_cfg, input_channel, center_mode, started_flag, out_json = args
     ep_cfg = copy.deepcopy(ep_cfg)
     scratch = Path(tempfile.mkdtemp(prefix=f"sym_chamfer_{condition}_{ep_idx}_"))
     ep_cfg["config"]["logging"]["output_dir"] = scratch
@@ -422,6 +481,7 @@ def _run_one_episode(args: tuple[str, int, dict, str, str]) -> dict[str, Any]:
         with contextlib.redirect_stdout(io.StringIO()):
             with instantiate_experiment(ep_cfg) as exp:
                 exp.save_state_dir = lambda output_dir=None: None  # noqa: ARG005
+                started_flag.touch()
                 exp.run()
                 lm = exp.model.learning_modules[0]
                 target_obj = exp.eval_env_interface.primary_target.object_name
@@ -432,6 +492,14 @@ def _run_one_episode(args: tuple[str, int, dict, str, str]) -> dict[str, Any]:
                     exp.eval_env_interface.primary_target.position, dtype=np.float64
                 )
                 sym_rots = lm.buffer.stats.get("symmetric_rotations")
+                det_quat = lm.buffer.stats.get("detected_rotation_quat")
+                if det_quat is not None:
+                    mlh_quat = np.asarray(det_quat, dtype=np.float64)
+                else:
+                    mlh_quat = np.asarray(
+                        lm._get_current_mlh()["rotation"].inv().as_quat(),
+                        dtype=np.float64,
+                    )
                 model_points = np.asarray(
                     lm.graph_memory.get_locations_in_graph(target_obj, input_channel),
                     dtype=np.float64,
@@ -457,6 +525,15 @@ def _run_one_episode(args: tuple[str, int, dict, str, str]) -> dict[str, Any]:
         ),
         "symmetry_detected": sym_rots is not None,
     }
+    rec.update(
+        evaluate_mlh_chamfer(
+            model_points=model_points,
+            mlh_rotation_quat=mlh_quat,
+            target_rotation_quat=target_quat,
+            pivot=pivot,
+            center_mode=center_mode,
+        )
+    )
     if sym_rots is not None:
         rec.update(
             evaluate_symmetry_declaration(
@@ -467,7 +544,7 @@ def _run_one_episode(args: tuple[str, int, dict, str, str]) -> dict[str, Any]:
                 center_mode=center_mode,
             )
         )
-    return rec
+    out_json.write_text(json.dumps(rec))
 
 
 def evaluate_from_experiment(
@@ -480,6 +557,9 @@ def evaluate_from_experiment(
     center_mode: str = "origin",
 ) -> pd.DataFrame:
     """Run an experiment (and optionally its control) and score symmetry declarations.
+
+    Uses staggered ``spawn`` child processes with a startup watchdog to avoid
+    occasional MuJoCo GL context creation hangs on macOS.
 
     Args:
         experiment_name: Hydra experiment config name (e.g.
@@ -498,7 +578,7 @@ def evaluate_from_experiment(
     if compare_control:
         conditions.insert(0, ("control", f"no_null_obs/{experiment_name}"))
 
-    tasks: list[tuple[str, int, dict, str, str]] = []
+    tasks: list[tuple[str, int, dict]] = []
     for cond_label, exp_name in conditions:
         with hydra.initialize_config_dir(config_dir=CONF_DIR, version_base=None):
             cfg = hydra.compose(
@@ -514,12 +594,61 @@ def evaluate_from_experiment(
         selected = filter_episode_configs(eval_cfgs, episodes_spec)
         for ep_cfg in selected:
             ep_idx = int(ep_cfg["config"]["episode"])
-            tasks.append((cond_label, ep_idx, ep_cfg, input_channel, center_mode))
+            tasks.append((cond_label, ep_idx, ep_cfg))
 
     ctx = mp.get_context("spawn")
     workers = min(num_workers, len(tasks)) if tasks else 1
-    with ctx.Pool(workers, maxtasksperchild=4) as pool:
-        rows = list(pool.imap_unordered(_run_one_episode, tasks))
+    ipc_dir = Path(tempfile.mkdtemp(prefix="sym_chamfer_ipc_"))
+    rows: list[dict[str, Any]] = []
+    queue = [(t, 1) for t in tasks]
+    running: dict[Any, tuple[tuple[str, int, dict], int, float, Path, Path]] = {}
+
+    try:
+        while queue or running:
+            while queue and len(running) < workers:
+                task, attempt = queue.pop(0)
+                cond_label, ep_idx, ep_cfg = task
+                tag = f"{cond_label}_{ep_idx}_a{attempt}"
+                started_flag = ipc_dir / f"{tag}.started"
+                out_json = ipc_dir / f"{tag}.json"
+                proc = ctx.Process(
+                    target=_run_one_episode_to_file,
+                    args=(
+                        (
+                            cond_label,
+                            ep_idx,
+                            ep_cfg,
+                            input_channel,
+                            center_mode,
+                            started_flag,
+                            out_json,
+                        ),
+                    ),
+                )
+                proc.start()
+                running[proc] = (task, attempt, time.time(), started_flag, out_json)
+                time.sleep(0.2)
+
+            time.sleep(0.3)
+            for proc in list(running):
+                task, attempt, began, started_flag, out_json = running[proc]
+                age = time.time() - began
+                done = out_json.exists()
+                hung = (
+                    not started_flag.exists() and not done and age > START_TIMEOUT_S
+                ) or age > RUN_TIMEOUT_S
+                if proc.is_alive() and not hung:
+                    continue
+                if proc.is_alive():
+                    proc.terminate()
+                proc.join()
+                del running[proc]
+                if out_json.exists():
+                    rows.append(json.loads(out_json.read_text()))
+                elif attempt < MAX_ATTEMPTS:
+                    queue.append((task, attempt + 1))
+    finally:
+        shutil.rmtree(ipc_dir, ignore_errors=True)
 
     df = pd.DataFrame(rows)
     if not df.empty:
@@ -551,9 +680,26 @@ def print_summary(df: pd.DataFrame) -> None:
                 f"  Rotation error (reported min): {rep_mean:.2f}°"
                 f" | strict MLH: {mlh_mean:.2f}°"
             )
+            if (
+                "mlh_chamfer_l2_mm" in correct
+                and correct["mlh_chamfer_l2_mm"].notna().any()
+            ):
+                mc = correct["mlh_chamfer_l2_mm"].dropna()
+                mp95 = correct["mlh_p95_l2_mm"].dropna()
+                print(
+                    f"  MLH Chamfer L2 (mm, correct eps): mean={mc.mean():.2f}, "
+                    f"median={mc.median():.2f}, p90={mc.quantile(0.9):.2f}, "
+                    f"p95_surf_mean={mp95.mean():.2f}"
+                )
         if sym.empty:
             print("  No symmetry declarations with Chamfer distance computed.")
             continue
+        if "mlh_chamfer_l2_mm" in sym and sym["mlh_chamfer_l2_mm"].notna().any():
+            smc = sym["mlh_chamfer_l2_mm"].dropna()
+            print(
+                f"  MLH Chamfer L2 (mm, sym eps only): mean={smc.mean():.2f}, "
+                f"median={smc.median():.2f}"
+            )
         print(
             f"  Max-geodesic symmetry rotation: "
             f"mean={sym['max_sym_geodesic_deg'].mean():.2f}°, "
