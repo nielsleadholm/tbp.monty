@@ -16,11 +16,13 @@ lower-is-better metrics).
 
 Default systems loaded from ``--results-dir`` (ignoring ``backup/``):
   1. ``Main``: ``recent_main.csv``
-  2. ``Control``: ``offspring_hyps_v11_control.csv``
-  3. ``Null v11``: ``null_obs_v11_7sm_hexagon.csv``
-  4. ``Null v12``: ``null_obs_v12_patch_use_and_better_culling.csv``
-  5. ``Null v13``: ``null_obs_v13_extra_depth_checks_skip_hypothesis_pruning.csv``
-  6. ``Null v14``: ``null_obs_v14_gate_null_evidence_with_age.csv``
+  2. ``Control v16``: ``v16_offspring_control_new_metrics.csv``
+  3. ``Null v16``: ``v16_null_obs_new_metrics.csv``
+
+Metrics that are only present in newer CSVs (such as
+``overall/avg_rotation_error_mlh`` and ``overall/percent_symmetry_detected``)
+are automatically compared across the systems that report them, with ``N/A``
+shown for older runs.
 
 Generates four figures plus CSV summary tables in ``--output-dir``:
   - ``01_overall_vs_best.png``: Overall mean across all matched benchmarks,
@@ -30,13 +32,14 @@ Generates four figures plus CSV summary tables in ``--output-dir``:
   - ``03_per_benchmark_distributions.png``: Distribution of per-benchmark gaps
     relative to each benchmark's best system across all systems.
   - ``04_ycb_per_benchmark_table.png``: Side-by-side visual matrix of raw
-    Accuracy, Matching Steps, and Rotation Error on all YCB benchmarks
-    (including runs with a missing/timed-out condition clearly marked N/A).
+    Accuracy, Matching Steps, Rotation Error, MLH Rotation Error, and Symmetry
+    Detected (%) on all YCB benchmarks (including runs with a missing/in-flight
+    condition clearly marked N/A).
 
 Usage:
     .venv/bin/python tools/null_observation_demo/analyze_benchmark_results.py \
         --results-dir /Users/nleadholm/tbp/results/null_obs_analysis \
-        --output-dir tools/null_observation_demo/output/multi_version_analysis
+        --output-dir tools/null_observation_demo/output/v16_analysis
 """
 
 from __future__ import annotations
@@ -56,20 +59,14 @@ import pandas as pd
 
 DEFAULT_SYSTEMS: list[tuple[str, str]] = [
     ("Main", "recent_main.csv"),
-    ("Control", "offspring_hyps_v11_control.csv"),
-    ("Null v11", "null_obs_v11_7sm_hexagon.csv"),
-    ("Null v12", "null_obs_v12_patch_use_and_better_culling.csv"),
-    ("Null v13", "null_obs_v13_extra_depth_checks_skip_hypothesis_pruning.csv"),
-    ("Null v14", "null_obs_v14_gate_null_evidence_with_age.csv"),
+    ("Control v16", "v16_offspring_control_new_metrics.csv"),
+    ("Null v16", "v16_null_obs_new_metrics.csv"),
 ]
 
 SYSTEM_COLORS = {
-    "Main": "#6C757D",      # neutral slate gray
-    "Control": "#457B9D",   # steel blue
-    "Null v11": "#E76F51",  # terracotta orange
-    "Null v12": "#2A9D8F",  # teal
-    "Null v13": "#1D3557",  # deep navy
-    "Null v14": "#7B2CBF",  # royal purple
+    "Main": "#6C757D",         # neutral slate gray
+    "Control v16": "#457B9D",  # steel blue
+    "Null v16": "#2A9D8F",     # teal
 }
 
 CATEGORY_ORDER = ["YCB-10sim", "YCB-77", "YCB-10dist", "Unsupervised", "COWS"]
@@ -82,7 +79,7 @@ CATEGORY_COLORS = {
     "COWS": "#E9A825",          # amber
 }
 
-METRIC_SPECS: list[dict[str, str]] = [
+METRIC_SPECS: list[dict[str, object]] = [
     {
         "col": "overall/percent_correct",
         "title": "Accuracy",
@@ -103,9 +100,27 @@ METRIC_SPECS: list[dict[str, str]] = [
     },
     {
         "col": "overall/avg_rotation_error",
-        "title": "Rotation Error",
+        "title": "Rotation Error (Reported)",
         "unit": "°",
         "raw_unit": "°",
+        "direction": "lower",
+        "fmt": "{:.2f}",
+        "scale": 1.0,
+    },
+    {
+        "col": "overall/avg_rotation_error_mlh",
+        "title": "MLH Rotation Error",
+        "unit": "°",
+        "raw_unit": "°",
+        "direction": "lower",
+        "fmt": "{:.2f}",
+        "scale": 1.0,
+    },
+    {
+        "col": "overall/percent_symmetry_detected",
+        "title": "Symmetry Detected",
+        "unit": "pp",
+        "raw_unit": "%",
         "direction": "lower",
         "fmt": "{:.2f}",
         "scale": 1.0,
@@ -270,6 +285,32 @@ def _delta_from_best(
     return deltas, best, is_best
 
 
+def _systems_with_metric(
+    cleaned: dict[str, pd.DataFrame], sys_names: list[str], col: str
+) -> list[str]:
+    """Return the subset of systems whose CSV contains ``col``."""
+    return [s for s in sys_names if col in cleaned[s].columns]
+
+
+def _valid_benchmarks_for_metric(
+    cleaned: dict[str, pd.DataFrame],
+    benchmarks: list[str],
+    active_sys: list[str],
+    col: str,
+) -> list[str]:
+    """Return benchmarks where every system in ``active_sys`` has a non-NaN ``col``."""
+    if not active_sys:
+        return []
+    return [
+        b
+        for b in benchmarks
+        if all(
+            b in cleaned[s].index and pd.notna(cleaned[s].loc[b, col])
+            for s in active_sys
+        )
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Plot 1: Overall Side-by-Side Comparison (0 = Top-Performing Mean)
 # ---------------------------------------------------------------------------
@@ -286,32 +327,32 @@ def plot_overall_vs_best(
         Path to saved figure.
     """
     sys_names = list(cleaned.keys())
-    fig, axes = plt.subplots(2, 3, figsize=(16.5, 9.5), dpi=200)
+    fig, axes = plt.subplots(2, 4, figsize=(20.0, 9.5), dpi=200)
 
     for ax, spec in zip(axes.flat, METRIC_SPECS, strict=True):
-        col = spec["col"]
+        col = str(spec["col"])
         scale = float(spec["scale"])
-        direction = spec["direction"]
-        unit = spec["unit"]
-        raw_unit = spec["raw_unit"]
-        fmt = spec["fmt"]
+        direction = str(spec["direction"])
+        unit = str(spec["unit"])
+        raw_unit = str(spec["raw_unit"])
+        fmt = str(spec["fmt"])
 
-        # Only benchmarks where all systems have non-NaN values for this metric
-        valid_b = [
-            b
-            for b in common
-            if all(pd.notna(cleaned[s].loc[b, col]) for s in sys_names)
-        ]
-        means = np.array(
-            [float(cleaned[s].loc[valid_b, col].mean()) * scale for s in sys_names]
-        )
+        active_sys = _systems_with_metric(cleaned, sys_names, col)
+        valid_b = _valid_benchmarks_for_metric(cleaned, common, active_sys, col)
+
+        means = np.full(len(sys_names), np.nan)
+        for idx, s in enumerate(sys_names):
+            if s in active_sys and valid_b:
+                means[idx] = float(cleaned[s].loc[valid_b, col].mean()) * scale
+
         deltas, _, is_best = _delta_from_best(means, direction)
 
         x = np.arange(len(sys_names))
         colors = [SYSTEM_COLORS.get(s, "#555555") for s in sys_names]
+        bar_vals = np.where(np.isnan(deltas), 0.0, deltas)
         ax.bar(
             x,
-            deltas,
+            bar_vals,
             width=0.58,
             color=colors,
             alpha=0.88,
@@ -322,7 +363,8 @@ def plot_overall_vs_best(
         ax.axhline(0.0, color="#222222", linewidth=1.3, zorder=4)
 
         # Compute clean y-limits so labels and star markers have breathing room
-        max_abs = float(np.max(np.abs(deltas))) if len(deltas) else 1.0
+        finite_deltas = deltas[~np.isnan(deltas)]
+        max_abs = float(np.max(np.abs(finite_deltas))) if len(finite_deltas) else 1.0
         if max_abs < 1e-9:
             max_abs = 1.0
         if direction == "higher":
@@ -337,6 +379,21 @@ def plot_overall_vs_best(
         for idx, (val, d, best_flag) in enumerate(
             zip(means, deltas, is_best, strict=True)
         ):
+            if np.isnan(val):
+                y_off = -8 if direction == "higher" else 8
+                va = "top" if direction == "higher" else "bottom"
+                ax.annotate(
+                    "N/A",
+                    xy=(idx, 0.0),
+                    xytext=(0, y_off),
+                    textcoords="offset points",
+                    ha="center",
+                    va=va,
+                    fontsize=8.2,
+                    style="italic",
+                    color="#777777",
+                )
+                continue
             raw_str = f"{fmt.format(val)}{raw_unit}"
             if best_flag:
                 ax.scatter(
@@ -423,22 +480,28 @@ def plot_suite_breakdown_vs_best(
     """
     sys_names = list(cleaned.keys())
     selected_specs = [
-        METRIC_SPECS[0],
-        METRIC_SPECS[1],
-        METRIC_SPECS[2],
-        METRIC_SPECS[4],
+        METRIC_SPECS[0],  # Accuracy
+        METRIC_SPECS[1],  # Matching Steps
+        METRIC_SPECS[2],  # Rotation Error (Reported)
+        METRIC_SPECS[3],  # MLH Rotation Error
+        METRIC_SPECS[4],  # Symmetry Detected
+        METRIC_SPECS[6],  # Goal Success Rate
     ]
-    groups = ["All"] + CATEGORY_ORDER
-    bar_w = 0.80 / len(sys_names)
+    active_cats = [
+        c for c in CATEGORY_ORDER if any(categorize_benchmark(b) == c for b in common)
+    ]
+    groups = ["All"] + active_cats
+    bar_w = 0.78 / len(sys_names)
 
-    fig, axes = plt.subplots(2, 2, figsize=(16.5, 10.0), dpi=200)
+    fig, axes = plt.subplots(2, 3, figsize=(20.0, 10.2), dpi=200)
 
     for ax, spec in zip(axes.flat, selected_specs, strict=True):
-        col = spec["col"]
+        col = str(spec["col"])
         scale = float(spec["scale"])
-        direction = spec["direction"]
-        unit = spec["unit"]
+        direction = str(spec["direction"])
+        unit = str(spec["unit"])
 
+        active_sys = _systems_with_metric(cleaned, sys_names, col)
         x = np.arange(len(groups))
         all_deltas: list[float] = []
         group_counts: list[int] = []
@@ -453,21 +516,18 @@ def plot_suite_breakdown_vs_best(
                 if g == "All"
                 else [b for b in common if categorize_benchmark(b) == g]
             )
-            valid_b = [
-                b
-                for b in b_list
-                if all(pd.notna(cleaned[s].loc[b, col]) for s in sys_names)
-            ]
+            valid_b = _valid_benchmarks_for_metric(cleaned, b_list, active_sys, col)
             group_counts.append(len(valid_b))
             if not valid_b:
                 continue
-            means = np.array(
-                [float(cleaned[s].loc[valid_b, col].mean()) * scale for s in sys_names]
-            )
+            means = np.full(len(sys_names), np.nan)
+            for s_idx, s in enumerate(sys_names):
+                if s in active_sys:
+                    means[s_idx] = float(cleaned[s].loc[valid_b, col].mean()) * scale
             deltas, _, is_best = _delta_from_best(means, direction)
             group_deltas[g_idx] = deltas
             group_is_best[g_idx] = is_best
-            all_deltas.extend(deltas.tolist())
+            all_deltas.extend(deltas[~np.isnan(deltas)].tolist())
 
         # Draw grouped bars
         for s_idx, s_name in enumerate(sys_names):
@@ -510,7 +570,7 @@ def plot_suite_breakdown_vs_best(
                         textcoords="offset points",
                         ha="center",
                         va=va,
-                        fontsize=6.5,
+                        fontsize=6.8,
                         rotation=90 if len(sys_names) >= 5 else 0,
                         color="#222222",
                     )
@@ -533,12 +593,12 @@ def plot_suite_breakdown_vs_best(
         ax.set_xticks(x)
         ax.set_xticklabels(
             [f"{g}\n(n={n_g})" for g, n_g in zip(groups, group_counts, strict=True)],
-            fontsize=8.8,
+            fontsize=8.5,
         )
         ax.set_ylabel(f"Mean Diff from Suite Best ({unit})", fontsize=9.2)
         ax.set_title(
             f"{spec['title']} by Suite\n{arrow_txt}",
-            fontsize=10.8,
+            fontsize=10.6,
             fontweight="bold",
             pad=8,
         )
@@ -596,22 +656,19 @@ def plot_per_benchmark_distributions(
         Path to saved figure.
     """
     sys_names = list(cleaned.keys())
-    fig, axes = plt.subplots(2, 3, figsize=(17.0, 9.8), dpi=200)
+    fig, axes = plt.subplots(2, 4, figsize=(20.5, 9.8), dpi=200)
     rng = np.random.default_rng(42)
 
     for ax, spec in zip(axes.flat, METRIC_SPECS, strict=True):
-        col = spec["col"]
+        col = str(spec["col"])
         scale = float(spec["scale"])
-        direction = spec["direction"]
-        unit = spec["unit"]
+        direction = str(spec["direction"])
+        unit = str(spec["unit"])
 
-        valid_b = [
-            b
-            for b in common
-            if all(pd.notna(cleaned[s].loc[b, col]) for s in sys_names)
-        ]
+        active_sys = _systems_with_metric(cleaned, sys_names, col)
+        valid_b = _valid_benchmarks_for_metric(cleaned, common, active_sys, col)
         mat = pd.DataFrame(
-            {s: cleaned[s].loc[valid_b, col].astype(float) * scale for s in sys_names},
+            {s: cleaned[s].loc[valid_b, col].astype(float) * scale for s in active_sys},
             index=valid_b,
         )
         best_per_b = mat.max(axis=1) if direction == "higher" else mat.min(axis=1)
@@ -624,6 +681,19 @@ def plot_per_benchmark_distributions(
             max_abs = 1.0
 
         for idx, s_name in enumerate(sys_names):
+            if s_name not in active_sys or not valid_b:
+                ax.annotate(
+                    "N/A",
+                    xy=(idx, 0.0),
+                    xytext=(0, -8 if direction == "higher" else 8),
+                    textcoords="offset points",
+                    ha="center",
+                    va="top" if direction == "higher" else "bottom",
+                    fontsize=8.2,
+                    style="italic",
+                    color="#777777",
+                )
+                continue
             vals = gaps[s_name].to_numpy()
             bp = ax.boxplot(
                 [vals],
@@ -694,6 +764,7 @@ def plot_per_benchmark_distributions(
             ax.set_ylim(-max_abs * 0.42, max_abs * 1.15)
             arrow_txt = "↓ 0 = best on benchmark (closer to 0 is better)"
 
+        ax.set_xlim(-0.55, len(sys_names) - 0.45)
         ax.set_xticks(range(len(sys_names)))
         ax.set_xticklabels(sys_names, fontsize=8.8, fontweight="bold")
         ax.set_ylabel(f"Gap vs. Benchmark Best ({unit})", fontsize=9.0)
@@ -705,6 +776,9 @@ def plot_per_benchmark_distributions(
         )
         ax.grid(axis="y", linestyle=":", alpha=0.45, zorder=0)
 
+    active_cats = [
+        c for c in CATEGORY_ORDER if any(categorize_benchmark(b) == c for b in common)
+    ]
     cat_handles = [
         mlines.Line2D(
             [],
@@ -716,7 +790,7 @@ def plot_per_benchmark_distributions(
             markersize=7.5,
             label=f"{c} (n={sum(categorize_benchmark(b) == c for b in common)})",
         )
-        for c in CATEGORY_ORDER
+        for c in active_cats
     ]
     stat_handles = [
         mlines.Line2D(
@@ -773,11 +847,10 @@ def plot_ycb_per_benchmark_matrix(
     cleaned: dict[str, pd.DataFrame],
     output_dir: Path,
 ) -> Path:
-    """Visual heatmap table of Accuracy, Steps, and Rot Error on all YCB runs.
+    """Visual heatmap table of Accuracy, Steps, Rot Error, MLH Rot Error, and Symmetry.
 
-    Includes runs that failed in one condition (marked N/A) so key runs like
-    ``randrot_noise_77obj_dist_agent`` and
-    ``randomrot_rawnoise_10distinctobj_surf_agent`` remain visible.
+    Includes runs that are missing or still in-flight in one condition (marked N/A)
+    so all YCB benchmarks remain visible.
 
     Returns:
         Path to saved figure.
@@ -813,10 +886,22 @@ def plot_ycb_per_benchmark_matrix(
             "lower",
             "{:.1f}",
         ),
+        (
+            "overall/avg_rotation_error_mlh",
+            "MLH Rot Error (°)\n↓ lower is better",
+            "lower",
+            "{:.1f}",
+        ),
+        (
+            "overall/percent_symmetry_detected",
+            "Symmetry (%)\n↓ lower is better",
+            "lower",
+            "{:.1f}",
+        ),
     ]
 
     fig, axes = plt.subplots(
-        1, 3, figsize=(18.5, max(7.5, 0.48 * len(ycb_b) + 2.2)), dpi=200
+        1, len(panels), figsize=(22.0, max(7.5, 0.48 * len(ycb_b) + 2.2)), dpi=200
     )
 
     for ax_idx, (ax, (col, title, direction, fmt)) in enumerate(
@@ -827,7 +912,7 @@ def plot_ycb_per_benchmark_matrix(
 
         for r_i, b in enumerate(ycb_b):
             for c_i, s in enumerate(sys_names):
-                if b in cleaned[s].index:
+                if b in cleaned[s].index and col in cleaned[s].columns:
                     raw[r_i, c_i] = float(cleaned[s].loc[b, col])
             row = raw[r_i]
             valid = ~np.isnan(row)
@@ -877,9 +962,9 @@ def plot_ycb_per_benchmark_matrix(
                 ax.axhline(r_i - 0.5, color="#333333", linewidth=1.3)
 
         ax.set_xticks(range(len(sys_names)))
-        ax.set_xticklabels(sys_names, fontsize=8.8, fontweight="bold")
+        ax.set_xticklabels(sys_names, fontsize=8.5, fontweight="bold")
         ax.xaxis.tick_top()
-        ax.set_title(title, fontsize=10.5, fontweight="bold", pad=26)
+        ax.set_title(title, fontsize=10.2, fontweight="bold", pad=26)
 
         if ax_idx == 0:
             ax.set_yticks(range(len(ycb_b)))
@@ -900,7 +985,8 @@ def plot_ycb_per_benchmark_matrix(
     fig.suptitle(
         "Per-Benchmark Raw Results Across All YCB Runs "
         "(Bold = Row Best; Green → Red = Best → Worst)\n"
-        "Includes runs where one system failed/timed out (N/A) for complete visibility",
+        "Includes runs where one system is missing/in-progress "
+        "or lacks newer metrics (N/A)",
         fontsize=12.8,
         fontweight="bold",
         y=0.985,
@@ -934,19 +1020,17 @@ def build_summary_table(
             else [b for b in common if categorize_benchmark(b) == grp_name]
         )
         for spec in METRIC_SPECS:
-            col = spec["col"]
+            col = str(spec["col"])
             scale = float(spec["scale"])
-            direction = spec["direction"]
-            valid_b = [
-                b
-                for b in b_list
-                if all(pd.notna(cleaned[s].loc[b, col]) for s in sys_names)
-            ]
+            direction = str(spec["direction"])
+            active_sys = _systems_with_metric(cleaned, sys_names, col)
+            valid_b = _valid_benchmarks_for_metric(cleaned, b_list, active_sys, col)
             if not valid_b:
                 continue
-            means = np.array(
-                [float(cleaned[s].loc[valid_b, col].mean()) * scale for s in sys_names]
-            )
+            means = np.full(len(sys_names), np.nan)
+            for idx, s in enumerate(sys_names):
+                if s in active_sys:
+                    means[idx] = float(cleaned[s].loc[valid_b, col].mean()) * scale
             deltas, best_val, is_best = _delta_from_best(means, direction)
             best_systems = [
                 s for s, flag in zip(sys_names, is_best, strict=True) if flag
@@ -977,7 +1061,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/null_observation_demo/output/multi_version_analysis"),
+        default=Path("tools/null_observation_demo/output/v16_analysis"),
         help="Directory where plots and summary CSVs will be saved.",
     )
     args = parser.parse_args()
@@ -998,7 +1082,7 @@ def main() -> None:
     print("\nFailed / NaN runs in individual CSVs:")
     for s, bad in failed_runs.items():
         if bad:
-            print(f"  - {s:10s}: {', '.join(bad)}")
+            print(f"  - {s:12s}: {', '.join(bad)}")
 
     outputs = [
         plot_overall_vs_best(cleaned, common, args.output_dir),
@@ -1016,7 +1100,10 @@ def main() -> None:
         print(f"  - {p}")
     print(f"Saved summary table:\n  - {summary_csv}")
 
-    print("\n=== Overall Mean & Delta from Best (All 25 Matched Benchmarks) ===")
+    print(
+        f"\n=== Overall Mean & Delta from Best "
+        f"(All {len(common)} Matched Benchmarks) ==="
+    )
     overall = summary_df[summary_df["group"] == "All"][
         ["metric", "n", "best_system"]
         + [f"{s}_mean" for s in sys_names]
