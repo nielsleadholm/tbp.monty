@@ -459,6 +459,17 @@ def get_overall_stats(stats):
     correct_ids = np.where(np.array(stats["episode/correct"]) == 1)
     correct_rotation_errs = np.array(stats["episode/rotation_error"])[correct_ids]
     overall_stats["overall/avg_rotation_error"] = np.mean(correct_rotation_errs)
+    if "episode/rotation_error_mlh" in stats:
+        correct_rotation_errs_mlh = np.array(stats["episode/rotation_error_mlh"])[
+            correct_ids
+        ]
+        overall_stats["overall/avg_rotation_error_mlh"] = np.mean(
+            correct_rotation_errs_mlh
+        )
+    if "episode/symmetry_detected" in stats:
+        overall_stats["overall/percent_symmetry_detected"] = (
+            np.mean(stats["episode/symmetry_detected"]) * 100
+        )
     overall_stats["overall/avg_num_lm_steps"] = np.mean(stats["episode/lm_steps"])
     overall_stats["overall/avg_num_monty_steps"] = np.mean(stats["episode/monty_steps"])
     overall_stats["overall/avg_num_monty_matching_steps"] = np.mean(
@@ -495,6 +506,14 @@ def per_lm_stats(eval_stats):
                 recognized, "rotation_error"
             ].mean(),
         }
+        if "rotation_error_mlh" in lm_stats:
+            lm_metrics[f"{lm_id}/overall/avg_rotation_error_mlh"] = lm_stats.loc[
+                recognized, "rotation_error_mlh"
+            ].mean()
+        if "symmetry_detected" in lm_stats:
+            lm_metrics[f"{lm_id}/overall/percent_symmetry_detected"] = (
+                lm_stats["symmetry_detected"].astype(float).mean() * 100
+            )
         if "episode_avg_prediction_error" in lm_stats:
             lm_metrics[f"{lm_id}/overall/avg_prediction_error"] = lm_stats[
                 "episode_avg_prediction_error"
@@ -507,12 +526,15 @@ def print_benchmark_stats(overall_stats: dict) -> None:
     benchmark_keys = [
         "overall/percent_correct",
         "overall/avg_rotation_error",
+        "overall/avg_rotation_error_mlh",
+        "overall/percent_symmetry_detected",
         "overall/avg_num_monty_matching_steps",
         "overall/run_time",
         "overall/avg_episode_run_time",
         "overall/percent_used_mlh_after_timeout",
         "overall/num_episodes",
     ]
+    benchmark_keys = [k for k in benchmark_keys if k in overall_stats]
     benchmark_stats = [overall_stats[k] for k in benchmark_keys]
     comma_keys = ",".join([k[len("overall/") :] for k in benchmark_keys])
     comma_stats = ",".join([str(s) for s in benchmark_stats])

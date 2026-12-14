@@ -13,6 +13,7 @@ import unittest
 import pandas as pd
 
 from tbp.monty.frameworks.run_parallel import (
+    get_overall_stats,
     parse_episode_spec,
     per_lm_stats,
 )
@@ -59,6 +60,66 @@ class PerLMStatsTest(unittest.TestCase):
                 "LM_1/overall/avg_rotation_error": 30.0,
                 "LM_1/overall/avg_prediction_error": 0.625,
             },
+        )
+
+    def test_reconstructs_mlh_rotation_error_and_symmetry_detected(self):
+        eval_stats = pd.DataFrame(
+            [
+                (0, "LM_0", "correct", 2.0, 90.0, True),
+                (1, "LM_0", "correct", 6.0, 6.0, False),
+                (2, "LM_0", "correct_mlh", 20.0, 20.0, False),
+                (3, "LM_0", "confused", None, None, True),
+            ],
+            columns=[
+                "episode",
+                "lm_id",
+                "primary_performance",
+                "rotation_error",
+                "rotation_error_mlh",
+                "symmetry_detected",
+            ],
+        )
+
+        stats = per_lm_stats(eval_stats)
+
+        self.assertAlmostEqual(
+            stats["LM_0/overall/avg_rotation_error"], (2.0 + 6.0 + 20.0) / 3
+        )
+        self.assertAlmostEqual(
+            stats["LM_0/overall/avg_rotation_error_mlh"], (90.0 + 6.0 + 20.0) / 3
+        )
+        self.assertAlmostEqual(stats["LM_0/overall/percent_symmetry_detected"], 50.0)
+
+
+class GetOverallStatsTest(unittest.TestCase):
+    def test_includes_mlh_rotation_error_and_symmetry_detected(self):
+        episode_stats = {
+            "episode/correct": [1, 1, 0],
+            "episode/confused": [0, 0, 1],
+            "episode/correct_mlh": [0, 1, 0],
+            "episode/confused_mlh": [0, 0, 0],
+            "episode/no_match": [0, 0, 0],
+            "episode/pose_time_out": [0, 0, 0],
+            "episode/time_out": [0, 0, 0],
+            "episode/used_mlh_after_time_out": [0, 1, 0],
+            "episode/avg_prediction_error": [0.1, 0.2, 0.3],
+            "episode/rotation_error": [2.0, 20.0, -1],
+            "episode/rotation_error_mlh": [100.0, 20.0, -1],
+            "episode/symmetry_detected": [True, False, True],
+            "episode/lm_steps": [20, 50, 30],
+            "episode/monty_steps": [25, 60, 35],
+            "episode/monty_matching_steps": [20, 50, 30],
+            "episode/run_time": [1.0, 2.0, 1.5],
+            "episode/goal_states_attempted": [2, 3, 1],
+            "episode/goal_state_success_rate": [1.0, 0.5, 0.0],
+        }
+
+        overall = get_overall_stats(episode_stats)
+
+        self.assertAlmostEqual(overall["overall/avg_rotation_error"], 11.0)
+        self.assertAlmostEqual(overall["overall/avg_rotation_error_mlh"], 60.0)
+        self.assertAlmostEqual(
+            overall["overall/percent_symmetry_detected"], (2 / 3) * 100
         )
 
 

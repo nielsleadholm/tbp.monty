@@ -118,7 +118,11 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
             episode_lm_steps=[],
             episode_lm_steps_indv_ts=[],
             episode_symmetry_evidence=[],
+            episode_symmetry_detected=[],
+            episode_symmetry_detected_flag=False,
+            num_symmetry_detected=0,
             rotation_errors=[],
+            rotation_errors_mlh=[],
             run_times=[],
             # Policy stats
             goal_states_attempted=0,
@@ -276,6 +280,7 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
                 lm_performances.append(performance)
 
             stats["rotation_errors"].append(episode_stats["rotation_error"])
+            stats["rotation_errors_mlh"].append(episode_stats["rotation_error_mlh"])
             stats["run_times"].append(episode_stats["time"])
             stats["episode_lm_steps"].append(episode_stats["num_steps"])
             stats["episode_lm_steps_indv_ts"].append(
@@ -283,6 +288,9 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
             )
             stats["episode_symmetry_evidence"].append(
                 episode_stats["symmetry_evidence"]
+            )
+            stats["episode_symmetry_detected"].append(
+                bool(episode_stats["symmetry_detected"])
             )
             stats["monty_steps"].append(episode_steps)
             stats["monty_matching_steps"].append(monty_matching_steps)
@@ -316,6 +324,10 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
                 stats[f"episode_{p}"] = int(p == episode_performance)
                 stats[f"num_{p}"] += int(p == episode_performance)
 
+        episode_sym_detected = any(stats["episode_symmetry_detected"][-len(self.lms) :])
+        stats["episode_symmetry_detected_flag"] = bool(episode_sym_detected)
+        stats["num_symmetry_detected"] += int(episode_sym_detected)
+
         stats["num_episodes"] += 1
 
     def get_formatted_overall_stats(self, mode, episode):
@@ -328,8 +340,16 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
         correct_rotation_errors = [
             re for re in stats["rotation_errors"] if re is not None
         ]
+        correct_rotation_errors_mlh = [
+            re for re in stats["rotation_errors_mlh"] if re is not None
+        ]
         episode_re = [
             re for re in stats["rotation_errors"][-len(self.lms) :] if re is not None
+        ]
+        episode_re_mlh = [
+            re
+            for re in stats["rotation_errors_mlh"][-len(self.lms) :]
+            if re is not None
         ]
         episode_individual_ts_steps = [
             steps
@@ -342,6 +362,8 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
 
         if len(episode_re) == 0:  # object was not recognized
             episode_re = [-1]
+        if len(episode_re_mlh) == 0:  # object was not recognized
+            episode_re_mlh = [-1]
 
         overall_stats = {
             # % for performance per episode. This is the overall performance
@@ -392,6 +414,15 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
                 if len(correct_rotation_errors) > 0
                 else np.nan
             ),
+            # Mean rotation error strictly using the MLH (no min over symmetry)
+            "overall/avg_rotation_error_mlh": (
+                np.mean(correct_rotation_errors_mlh)
+                if len(correct_rotation_errors_mlh) > 0
+                else np.nan
+            ),
+            "overall/percent_symmetry_detected": (
+                (stats["num_symmetry_detected"] / stats["num_episodes"]) * 100
+            ),
             "overall/avg_num_lm_steps": (
                 np.mean(stats["episode_lm_steps"])
                 if len(stats["episode_lm_steps"]) > 0
@@ -434,6 +465,9 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
             "episode/rotation_error": (
                 np.mean(episode_re) if len(episode_re) > 0 else np.nan
             ),
+            "episode/rotation_error_mlh": (
+                np.mean(episode_re_mlh) if len(episode_re_mlh) > 0 else np.nan
+            ),
             # steps is the max number of steps of all LMs. Some LMs may have taken
             # less steps because they were not on the object all the time.
             "episode/lm_steps": np.max(stats["episode_lm_steps"][-len(self.lms) :]),
@@ -452,6 +486,7 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
                 if len(stats["episode_symmetry_evidence"][-len(self.lms) :]) > 0
                 else np.nan
             ),
+            "episode/symmetry_detected": bool(stats["episode_symmetry_detected_flag"]),
             "episode/goal_states_attempted": stats["goal_states_attempted"],
             "episode/goal_state_success_rate": stats["goal_state_success_rate"],
             "episode/avg_prediction_error": stats["episode_avg_prediction_error"],
@@ -493,6 +528,9 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
 
         if len(self.lms) > 1:  # add histograms when running multiple LMs
             overall_stats["episode/rotation_error_per_lm"] = wandb.Histogram(episode_re)
+            overall_stats["episode/rotation_error_mlh_per_lm"] = wandb.Histogram(
+                episode_re_mlh
+            )
             overall_stats["episode/steps_per_lm"] = wandb.Histogram(
                 stats["episode_lm_steps"][-len(self.lms) :]
             )

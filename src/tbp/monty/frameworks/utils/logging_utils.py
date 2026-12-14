@@ -569,6 +569,8 @@ def get_graph_lm_episode_stats(lm):
     result = None
     possible_matches = []
     rotation_error = None
+    rotation_error_mlh = None
+    symmetry_detected = False
     individual_ts_step = None
     individual_ts_perf = "patch_off_object"
     individual_ts_rotation_error = None
@@ -583,6 +585,7 @@ def get_graph_lm_episode_stats(lm):
         primary_performance = lm.terminal_state
         stepwise_performance = lm.terminal_state
         result = lm.detected_object
+        symmetry_detected = lm.buffer.stats["symmetric_rotations"] is not None
         if len(possible_matches) == 0:
             primary_performance = "no_match"
             stepwise_performance = "no_match"
@@ -610,6 +613,16 @@ def get_graph_lm_episode_stats(lm):
                     ),
                     4,
                 )
+                mlh_rotation = lm.buffer.stats["detected_rotation_quat"]
+                if mlh_rotation is not None:
+                    rotation_error_mlh = np.round(
+                        compute_pose_error(
+                            Rotation.from_quat(mlh_rotation),
+                            Rotation.from_quat(lm.primary_target_rotation_quat),
+                            return_degrees=True,
+                        ),
+                        4,
+                    )
             else:
                 primary_performance = "confused"
 
@@ -677,6 +690,7 @@ def get_graph_lm_episode_stats(lm):
         # object --> not currently implemented because the rotation of distractor
         # objects is not easily specified/recovered
         "rotation_error": rotation_error,
+        "rotation_error_mlh": rotation_error_mlh,
         "num_possible_matches": len(possible_matches),
         "detected_location": detected_location,
         "detected_rotation": detected_rotation,
@@ -684,6 +698,7 @@ def get_graph_lm_episode_stats(lm):
         "location_rel_body": location,
         "detected_path": lm.buffer.stats["detected_path"],
         "symmetry_evidence": lm.symmetry_evidence,
+        "symmetry_detected": symmetry_detected,
         "individual_ts_reached_at_step": individual_ts_step,
         "individual_ts_performance": individual_ts_perf,
         "individual_ts_rotation_error": individual_ts_rotation_error,
@@ -807,7 +822,7 @@ def add_evidence_lm_episode_stats(lm, stats):
         stats, "stepwise_performance", lm, lm.stepwise_target_object
     )
     if stats["primary_performance"] == "correct_mlh":
-        stats["rotation_error"] = np.round(
+        mlh_rotation_error = np.round(
             compute_pose_error(
                 last_mlh["rotation"].inv(),
                 Rotation.from_quat(lm.primary_target_rotation_quat),
@@ -815,6 +830,8 @@ def add_evidence_lm_episode_stats(lm, stats):
             ),
             4,
         )
+        stats["rotation_error"] = mlh_rotation_error
+        stats["rotation_error_mlh"] = mlh_rotation_error
     return stats
 
 
