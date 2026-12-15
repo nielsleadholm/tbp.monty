@@ -13,24 +13,14 @@ transform:
       - patch_1
       - patch_2
       - view_finder
-      - patch_periph_0
-      - patch_periph_1
-      - patch_periph_2
-      - patch_periph_3
-      - patch_periph_4
-      - patch_periph_5
+      - attention_patch
     resolutions:
       - [64, 64]
       - [64, 64]
       - [64, 64]
       - [256, 256]
-      - [16, 16]
-      - [16, 16]
-      - [16, 16]
-      - [16, 16]
-      - [16, 16]
-      - [16, 16]
+      - [64, 64]
     world_coord: true
-    zooms: [10.0, 30.0, 5.0, 1.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
+    zooms: [10.0, 30.0, 5.0, 1.0, 4.5]
     get_all_points: true
     use_semantic_sensor: false

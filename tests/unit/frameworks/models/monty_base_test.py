@@ -14,7 +14,10 @@ from unittest.mock import MagicMock, sentinel
 import numpy as np
 
 from tbp.monty.attention.attention_system import DefaultAttentionSystem
-from tbp.monty.attention.null_observation import TopDownNullObservationPolicy
+from tbp.monty.attention.null_observation import (
+    DepthObservation,
+    TopDownNullObservationPolicy,
+)
 from tbp.monty.cmp import AttentionRegion, Message, NullMessage
 from tbp.monty.frameworks.agents import AgentID
 from tbp.monty.frameworks.models.monty_base import MontyBase
@@ -123,7 +126,7 @@ class MontyBasePrivateTest(unittest.TestCase):
         self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
 
         self.attention_system.attend.assert_called_once_with(
-            [raw_sm1, raw_sm2], sensor_positions=None
+            [raw_sm1, raw_sm2], sensor_positions=None, depth_observations=None
         )
         # Raw SM outputs are preserved for the motor system.
         self.assertEqual(self.monty_base.sensor_module_outputs, [raw_sm1, raw_sm2])
@@ -282,3 +285,84 @@ class MontyBasePrivateTest(unittest.TestCase):
         self.assertFalse(is_null_observation_step(lm0_inputs))
         self.assertEqual(lm0_inputs[0], fg_percept)
         self.assertTrue(attention._grid.top_down_voxels().empty)
+
+    def test_depth_attention_sm_hit_and_occlusion_and_miss(self) -> None:
+        attention = DefaultAttentionSystem(
+            voxel_size=0.005,
+            null_observation_policy=TopDownNullObservationPolicy(),
+        )
+        goal_loc = np.array([[0.0125, 0.0225, 0.0525]])
+        sm0_off_obj = Message(
+            location=np.array([0.0125, 0.0225, 800.0]),
+            morphological_features={"on_object": 0.0},
+            non_morphological_features={},
+            confidence=1.0,
+            pass_message=True,
+            sender_id="sm1",
+            sender_type="SM",
+            process_features_in_lm=False,
+        )
+        self.sm1.step.return_value = sm0_off_obj
+        self.sm2.step.return_value = None
+        self.monty_base._attention_system = attention
+        self.monty_base.motor_system.motor_only_step = False
+        self.monty_base.sm_to_lm_matrix = [[0], [], []]
+        self.monty_base.lm_to_lm_matrix = None
+        obs = {"agent_id_0": {"sm1": {}, "sm2": {}}}
+        prop = {"agent_id_0": MagicMock()}
+
+        # 1) Hit inside 3x3x3 top-down cube via DepthObservation -> suppresses null
+        attention.step(
+            [],
+            [
+                AttentionRegion.gaussian_like(
+                    goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
+                )
+            ],
+        )
+        self.sm2.depth_observation.return_value = DepthObservation(
+            sensor_module_id="sm2",
+            points_3d=np.array([[0.016, 0.0225, 0.0525]]),
+            sensor_position=np.array([0.0125, 0.0225, 0.0]),
+        )
+        self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
+        lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
+        self.assertFalse(is_null_observation_step(lm0_inputs))
+        self.assertTrue(is_location_only_step(lm0_inputs))
+
+        # 2) Occluder in front of 3x3x3 cube via DepthObservation -> suppresses null
+        attention.step(
+            [],
+            [
+                AttentionRegion.gaussian_like(
+                    goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
+                )
+            ],
+        )
+        self.sm2.depth_observation.return_value = DepthObservation(
+            sensor_module_id="sm2",
+            points_3d=np.array([[0.0125, 0.0225, 0.025]]),
+            sensor_position=np.array([0.0125, 0.0225, 0.0]),
+        )
+        self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
+        lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
+        self.assertFalse(is_null_observation_step(lm0_inputs))
+
+        # 3) Empty receptive field via DepthObservation -> emits NullMessage to LM0
+        attention.step(
+            [],
+            [
+                AttentionRegion.gaussian_like(
+                    goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
+                )
+            ],
+        )
+        self.sm2.depth_observation.return_value = DepthObservation(
+            sensor_module_id="sm2",
+            points_3d=np.empty((0, 3), dtype=np.float64),
+            sensor_position=np.array([0.0125, 0.0225, 0.0]),
+        )
+        self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
+        lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
+        self.assertTrue(is_null_observation_step(lm0_inputs))
+        self.assertIsNone(self.monty_base._attended_percepts[1])

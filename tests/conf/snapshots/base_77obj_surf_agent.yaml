@@ -61,8 +61,7 @@ experiment:
           features:
           - pose_vectors
           - pose_fully_defined
-          - center_on_object
-          - patch_on_object
+          - on_object
           - object_coverage
           - min_depth
           - mean_depth
@@ -70,7 +69,7 @@ experiment:
           - principal_curvatures
           - principal_curvatures_log
           delta_thresholds:
-            center_on_object: 0
+            on_object: 0
             n_steps: 20
             hsv:
             - 0.1
@@ -88,74 +87,13 @@ experiment:
           sensor_id: view_finder
           transforms: []
         sensor_module_2:
-          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
-          is_surface_sm: false
-          sensor_module_id: patch_periph_0
-          features:
-          - pose_vectors
-          - pose_fully_defined
-          - center_on_object
-          - patch_on_object
-          save_raw_obs: false
-        sensor_module_3:
-          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
-          is_surface_sm: false
-          sensor_module_id: patch_periph_1
-          features:
-          - pose_vectors
-          - pose_fully_defined
-          - center_on_object
-          - patch_on_object
-          save_raw_obs: false
-        sensor_module_4:
-          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
-          is_surface_sm: false
-          sensor_module_id: patch_periph_2
-          features:
-          - pose_vectors
-          - pose_fully_defined
-          - center_on_object
-          - patch_on_object
-          save_raw_obs: false
-        sensor_module_5:
-          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
-          is_surface_sm: false
-          sensor_module_id: patch_periph_3
-          features:
-          - pose_vectors
-          - pose_fully_defined
-          - center_on_object
-          - patch_on_object
-          save_raw_obs: false
-        sensor_module_6:
-          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
-          is_surface_sm: false
-          sensor_module_id: patch_periph_4
-          features:
-          - pose_vectors
-          - pose_fully_defined
-          - center_on_object
-          - patch_on_object
-          save_raw_obs: false
-        sensor_module_7:
-          _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
-          is_surface_sm: false
-          sensor_module_id: patch_periph_5
-          features:
-          - pose_vectors
-          - pose_fully_defined
-          - center_on_object
-          - patch_on_object
+          _target_: tbp.monty.frameworks.models.sensor_modules.DepthAttentionSM
+          sensor_module_id: attention_patch
           save_raw_obs: false
       sm_to_agent_dict:
         patch: agent_id_0
         view_finder: agent_id_0
-        patch_periph_0: agent_id_0
-        patch_periph_1: agent_id_0
-        patch_periph_2: agent_id_0
-        patch_periph_3: agent_id_0
-        patch_periph_4: agent_id_0
-        patch_periph_5: agent_id_0
+        attention_patch: agent_id_0
       sm_to_lm_matrix:
       - - 0
       lm_to_lm_matrix: null
@@ -194,66 +132,16 @@ experiment:
                 width: 64
                 height: 64
               zoom: 1.0
-            patch_periph_0:
+            attention_patch:
               _target_: tbp.monty.frameworks.sensors.SensorConfig
               position:
-              - 0.005
+              - 0.0
               - 0.0
               - 0.0
               resolution:
-                width: 16
-                height: 16
-              zoom: 10.0
-            patch_periph_1:
-              _target_: tbp.monty.frameworks.sensors.SensorConfig
-              position:
-              - 0.0025
-              - 0.004330127
-              - 0.0
-              resolution:
-                width: 16
-                height: 16
-              zoom: 10.0
-            patch_periph_2:
-              _target_: tbp.monty.frameworks.sensors.SensorConfig
-              position:
-              - -0.0025
-              - 0.004330127
-              - 0.0
-              resolution:
-                width: 16
-                height: 16
-              zoom: 10.0
-            patch_periph_3:
-              _target_: tbp.monty.frameworks.sensors.SensorConfig
-              position:
-              - -0.005
-              - 0.0
-              - 0.0
-              resolution:
-                width: 16
-                height: 16
-              zoom: 10.0
-            patch_periph_4:
-              _target_: tbp.monty.frameworks.sensors.SensorConfig
-              position:
-              - -0.0025
-              - -0.004330127
-              - 0.0
-              resolution:
-                width: 16
-                height: 16
-              zoom: 10.0
-            patch_periph_5:
-              _target_: tbp.monty.frameworks.sensors.SensorConfig
-              position:
-              - 0.0025
-              - -0.004330127
-              - 0.0
-              resolution:
-                width: 16
-                height: 16
-              zoom: 10.0
+                width: 64
+                height: 64
+              zoom: 4.5
           position:
           - 0.0
           - 1.5
@@ -266,49 +154,23 @@ experiment:
         sensor_ids:
         - patch
         - view_finder
-        - patch_periph_0
-        - patch_periph_1
-        - patch_periph_2
-        - patch_periph_3
-        - patch_periph_4
-        - patch_periph_5
+        - attention_patch
         resolutions:
         - - 64
           - 64
         - - 64
           - 64
-        - - 16
-          - 16
-        - - 16
-          - 16
-        - - 16
-          - 16
-        - - 16
-          - 16
-        - - 16
-          - 16
-        - - 16
-          - 16
+        - - 64
+          - 64
         world_coord: true
         zooms:
         - 10.0
         - 1.0
-        - 10.0
-        - 10.0
-        - 10.0
-        - 10.0
-        - 10.0
-        - 10.0
+        - 4.5
         get_all_points: true
         use_semantic_sensor: false
         depth_clip_sensors:
         - 0
-        - 2
-        - 3
-        - 4
-        - 5
-        - 6
-        - 7
         clip_value: 0.05
     eval_env_interface_args:
       object_names:
@@ -447,8 +309,7 @@ constants:
   default_sensor_features:
   - pose_vectors
   - pose_fully_defined
-  - center_on_object
-  - patch_on_object
+  - on_object
   - hsv
   - principal_curvatures_log
   min_eval_steps: 20

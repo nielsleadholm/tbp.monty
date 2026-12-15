@@ -6,12 +6,11 @@ sensor_module_0:
   features:
   - pose_vectors
   - pose_fully_defined
-  - center_on_object
-  - patch_on_object
+  - on_object
   - hsv
   - principal_curvatures_log
   delta_thresholds:
-    center_on_object: 0
+    on_object: 0
     distance: 0.01
   save_raw_obs: false
   noise_params:

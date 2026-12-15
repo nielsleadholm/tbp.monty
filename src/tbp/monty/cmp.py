@@ -66,7 +66,6 @@ class Message:
         sender_id: str,
         sender_type: Literal["SM", "LM"],
         process_features_in_lm: bool,
-        patch_min_depth: float | None = None,
     ):
         """Initialize a message."""
         self.location = location
@@ -78,7 +77,6 @@ class Message:
         self.sender_id = sender_id
         self.sender_type = sender_type
         self.process_features_in_lm = process_features_in_lm
-        self.patch_min_depth = patch_min_depth
         self._set_allowable_sender_types()
         if self.process_features_in_lm:
             self._check_all_attributes()
@@ -217,36 +215,17 @@ class Message:
             case _:
                 raise ValueError("Message does not have SurfacePoseVectors")
 
-    def get_center_on_object(self):
-        """Return whether the center of the sensor patch is on the object."""
-        if "center_on_object" in self.morphological_features:
-            return self.morphological_features["center_on_object"]
+    def get_on_object(self):
+        """Return whether we think we are on the object or not.
+
+        This is currently used in the policy to stay on the object.
+        """
         if "on_object" in self.morphological_features:
             return self.morphological_features["on_object"]
 
         # TODO: Use depth values to estimate on_object (either threshold or large
         # displacement)
         return True
-
-    def get_on_object(self):
-        """Return whether we think we are on the object or not.
-
-        This is currently used in the policy to stay on the object.
-        """
-        return self.get_center_on_object()
-
-    def get_patch_on_object(self):
-        """Return whether any element of the sensor patch is on an object."""
-        if "patch_on_object" in self.morphological_features:
-            return self.morphological_features["patch_on_object"]
-        return self.get_center_on_object()
-
-    def get_patch_min_depth(self) -> float | None:
-        """Return minimum depth among on-object pixels in the patch, if known."""
-        if self.patch_min_depth is not None:
-            return self.patch_min_depth
-        min_depth = self.non_morphological_features.get("min_depth")
-        return float(min_depth) if min_depth is not None else None
 
     def _check_all_attributes(self):
         assert "pose_vectors" in self.morphological_features, (
@@ -456,24 +435,8 @@ class NullMessage(Message):
         """Return True because this message represents a null observation."""
         return True
 
-    def get_center_on_object(self) -> bool:
-        """Null observations are never on an object.
-
-        Returns:
-            Always False.
-        """
-        return False
-
     def get_on_object(self) -> bool:
         """Null observations are never on an object.
-
-        Returns:
-            Always False.
-        """
-        return False
-
-    def get_patch_on_object(self) -> bool:
-        """Null observations never have object elements visible in the patch.
 
         Returns:
             Always False.

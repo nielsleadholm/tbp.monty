@@ -35,8 +35,7 @@ from tests.unit.frameworks.utils.edge_detection_test import (
 )
 
 DEFAULT_FEATURES = [
-    "center_on_object",
-    "patch_on_object",
+    "on_object",
     "pose_vectors",
     "principal_curvatures",
     "edge_strength",

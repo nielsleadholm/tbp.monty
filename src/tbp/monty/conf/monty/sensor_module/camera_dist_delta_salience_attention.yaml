@@ -1,0 +1,9 @@
+# @package experiment.config.monty_config.sensor_modules
+
+defaults:
+  - /monty/sensor_module/camera_dist_delta_salience
+
+sensor_module_2:
+  _target_: tbp.monty.frameworks.models.sensor_modules.DepthAttentionSM
+  sensor_module_id: attention_patch
+  save_raw_obs: false

@@ -536,6 +536,9 @@ class SensorModule(ResettableSensorModule, metaclass=abc.ABCMeta):
     def propose_region(self) -> AttentionRegion:
         return AttentionRegion.empty()
 
+    def depth_observation(self) -> Any | None:
+        return None
+
     @abc.abstractmethod
     def reset(self) -> None:
         pass

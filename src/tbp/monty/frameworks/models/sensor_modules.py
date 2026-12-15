@@ -17,6 +17,7 @@ import numpy as np
 import quaternion as qt
 from skimage.color import rgb2hsv
 
+from tbp.monty.attention.null_observation import DepthObservation
 from tbp.monty.cmp import Message
 from tbp.monty.context import RuntimeContext
 from tbp.monty.frameworks.models.abstract_monty_classes import (
@@ -46,6 +47,7 @@ from tbp.monty.observations import SensorObservation
 __all__ = [
     "CameraSM",
     "DefaultMessageNoise",
+    "DepthAttentionSM",
     "FeatureChangeFilter",
     "MessageNoise",
     "NoMessageNoise",
@@ -128,8 +130,7 @@ class ObservationProcessor:
     ]
 
     POSSIBLE_FEATURES: ClassVar[list[str]] = [
-        "center_on_object",
-        "patch_on_object",
+        "on_object",
         "object_coverage",
         "min_depth",
         "mean_depth",
@@ -219,15 +220,8 @@ class ObservationProcessor:
             )
 
         x, y, z, semantic_id = obs_3d[center_id]
-        center_on_object = semantic_id > 0
-        on_object_mask = obs_3d[:, 3] > 0
-        patch_on_object = bool(np.any(on_object_mask))
-        patch_min_depth = (
-            float(np.min(depth_feat[on_object_mask])) if patch_on_object else None
-        )
-        if center_on_object or (
-            self._is_surface_sm and features["object_coverage"] > 0
-        ):
+        on_object = semantic_id > 0
+        if on_object or (self._is_surface_sm and features["object_coverage"] > 0):
             (
                 features,
                 morphological_features,
@@ -246,10 +240,8 @@ class ObservationProcessor:
             valid_signals = False
             morphological_features = {}
 
-        if "center_on_object" in self._features:
-            morphological_features["center_on_object"] = float(center_on_object)
-        if "patch_on_object" in self._features:
-            morphological_features["patch_on_object"] = float(patch_on_object)
+        if "on_object" in self._features:
+            morphological_features["on_object"] = float(on_object)
 
         # Sensor module returns features at a location in the form of a Message class.
         percept = Message(
@@ -258,10 +250,9 @@ class ObservationProcessor:
             non_morphological_features=features,
             confidence=1.0,
             pass_message=True,
-            process_features_in_lm=center_on_object and valid_signals,
+            process_features_in_lm=on_object and valid_signals,
             sender_id=self._sensor_module_id,
             sender_type="SM",
-            patch_min_depth=patch_min_depth,
         )
         # This is just for logging! Do not use _ attributes for matching
         percept._semantic_id = semantic_id
@@ -753,3 +744,119 @@ class FeatureChangeFilter(PerceptFilter):
             self._last_sent_n_steps_ago += 1
 
         return percept
+
+
+class DepthAttentionSM(SensorModule):
+    """Non-CMP depth SM supplying full receptive-field 3D points to attention.
+
+    Unlike :class:`CameraSM`, this sensor module does not extract morphological
+    or CMP features and returns ``None`` from :meth:`step`. Instead, it extracts
+    all valid on-object 3D world-frame surface points across its entire receptive
+    field and exposes them via :meth:`depth_observation` so the attention system
+    can determine:
+
+    1. Whether any surface is visible within the top-down attention region.
+    2. Whether a foreground surface occludes the attention region, preventing a
+       false null-observation declaration.
+    """
+
+    def __init__(
+        self,
+        sensor_module_id: str,
+        max_valid_depth: float = 1.0,
+        save_raw_obs: bool = False,
+    ) -> None:
+        """Initialize the depth attention sensor module.
+
+        Args:
+            sensor_module_id: Unique identifier matching the configured sensor.
+            max_valid_depth: Maximum depth (in meters) treated as an on-object
+                surface when no ground-truth semantic channel is present.
+                Defaults to ``1.0`` (matching ``DepthTo3DLocations``).
+            save_raw_obs: Whether to record raw observation snapshots in
+                telemetry. Defaults to ``False``.
+        """
+        self.sensor_module_id = sensor_module_id
+        self._max_valid_depth = max_valid_depth
+        self.save_raw_obs = save_raw_obs
+        self._snapshot_telemetry = SnapshotTelemetry()
+        self._depth_observation: DepthObservation | None = None
+        self.state: SensorState | None = None
+
+    def reset(self) -> None:
+        self._snapshot_telemetry.reset()
+        self._depth_observation = None
+
+    def update_state(self, agent: AgentState) -> None:
+        sensor = agent.sensors[SensorID(self.sensor_module_id)]
+        self.state = SensorState(
+            position=agent.position
+            + qt.rotate_vectors(agent.rotation, sensor.position),
+            rotation=agent.rotation * sensor.rotation,
+        )
+
+    def state_dict(self) -> Memento:
+        return self._snapshot_telemetry.state_dict()
+
+    def depth_observation(self) -> DepthObservation | None:
+        """Return the latest full receptive-field 3D depth observation."""
+        return self._depth_observation
+
+    def step(
+        self,
+        ctx: RuntimeContext,  # noqa: ARG002
+        observation: SensorObservation,
+        motor_only_step: bool = False,
+    ) -> None:
+        """Extract all valid on-object 3D surface points in the receptive field.
+
+        Args:
+            ctx: The runtime context.
+            observation: Raw (transformed) sensor observation containing
+                ``semantic_3d`` and ``depth`` (and optionally ``semantic`` and
+                ``cam_to_world``).
+            motor_only_step: Whether the current step is a motor-only step.
+        """
+        if motor_only_step:
+            self._depth_observation = None
+            return
+
+        if self.save_raw_obs and self.state is not None:
+            self._snapshot_telemetry.raw_observation(
+                observation, self.state.rotation, self.state.position
+            )
+
+        obs_3d = np.asarray(observation["semantic_3d"], dtype=np.float64)
+        depth = np.asarray(observation["depth"], dtype=np.float64).reshape(-1)
+        finite_xyz = np.all(np.isfinite(obs_3d[:, :3]), axis=1)
+
+        if "semantic" in observation:
+            semantic = np.asarray(observation["semantic"]).reshape(-1)
+            valid_mask = (
+                (semantic > 0) & np.isfinite(depth) & (depth > 0.0) & finite_xyz
+            )
+        else:
+            valid_mask = (
+                np.isfinite(depth)
+                & (depth > 0.0)
+                & (depth < self._max_valid_depth)
+                & finite_xyz
+            )
+
+        points_3d = obs_3d[valid_mask, :3]
+
+        if "cam_to_world" in observation:
+            sensor_pos = np.asarray(
+                observation["cam_to_world"][:3, 3], dtype=np.float64
+            )
+        elif self.state is not None:
+            sensor_pos = np.asarray(self.state.position, dtype=np.float64)
+        else:
+            sensor_pos = np.zeros(3, dtype=np.float64)
+
+        self._depth_observation = DepthObservation(
+            sensor_module_id=self.sensor_module_id,
+            points_3d=points_3d,
+            sensor_position=sensor_pos,
+        )
+

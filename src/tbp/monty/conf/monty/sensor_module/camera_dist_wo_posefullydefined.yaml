@@ -4,8 +4,7 @@ sensor_module_0:
   _target_: tbp.monty.frameworks.models.sensor_modules.CameraSM
   sensor_module_id: patch
   features:
-  - center_on_object
-  - patch_on_object
+  - on_object
   - object_coverage
   - rgba
   - hsv

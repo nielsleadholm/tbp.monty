@@ -20,6 +20,7 @@ from tbp.monty.attention.attention_system import (
     AttentionSystem,
     NoopAttentionSystem,
 )
+from tbp.monty.attention.null_observation import DepthObservation
 from tbp.monty.cmp import Goal, Message
 from tbp.monty.experiment.primary_target import PrimaryTarget
 from tbp.monty.frameworks.actions.actions import Action
@@ -170,6 +171,7 @@ class MontyBase(Monty):
     ) -> None:
         sensor_module_outputs = []
         sensor_positions: dict[str, np.ndarray] = {}
+        depth_observations: list[DepthObservation] = []
         for sensor_module in self.sensor_modules:
             raw_obs = self.get_observations(
                 observations, sensor_module.sensor_module_id
@@ -183,6 +185,11 @@ class MontyBase(Monty):
             sensor_module.update_state(agent_state)
             sm_output = sensor_module.step(ctx, raw_obs, self.is_motor_only_step)
             sensor_module_outputs.append(sm_output)
+            depth_getter = getattr(sensor_module, "depth_observation", None)
+            if callable(depth_getter):
+                depth_obs = depth_getter()
+                if isinstance(depth_obs, DepthObservation):
+                    depth_observations.append(depth_obs)
             state = getattr(sensor_module, "state", None)
             pos = getattr(state, "position", None)
             if not isinstance(pos, (np.ndarray, list, tuple)):
@@ -203,6 +210,7 @@ class MontyBase(Monty):
             self._attended_percepts = self._attention_system.attend(
                 sensor_module_outputs,
                 sensor_positions=sensor_positions or None,
+                depth_observations=depth_observations or None,
             )
         # TODO: Maybe combine the two?
         self.learning_module_outputs = learning_module_outputs

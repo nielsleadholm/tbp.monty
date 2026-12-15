@@ -435,10 +435,7 @@ def plot_feature_matching_animation(
             "processed_observations"
         ][lm_obs_id]
         vis_obs = stats[str(episode)][sm_id_vis]["raw_observations"][lm_obs_id]
-        obs_feats = patch_processed_obs["features"]
-        obs_on_object = bool(
-            obs_feats.get("center_on_object", obs_feats.get("on_object", False))
-        )
+        obs_on_object = bool(patch_processed_obs["features"]["on_object"])
         # Show sensor observations on left
         marked_obs = mark_obs(
             vis_obs,
@@ -458,12 +455,7 @@ def plot_feature_matching_animation(
                 [
                     stats[str(episode)][sm_id_patch]["processed_observations"][i][
                         "features"
-                    ].get(
-                        "center_on_object",
-                        stats[str(episode)][sm_id_patch]["processed_observations"][i][
-                            "features"
-                        ].get("on_object", False),
-                    )
+                    ]["on_object"]
                     for i in processed_obs_ids
                 ]
             )

@@ -9,17 +9,22 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import MagicMock
 
 import numpy as np
-import numpy.typing as npt
+import numpy.testing as npt
+import quaternion as qt
 from hypothesis import given
 from hypothesis import strategies as st
 
+from tbp.monty.attention.null_observation import DepthObservation
 from tbp.monty.cmp import Message
+from tbp.monty.frameworks.models.motor_system_state import AgentState, SensorState
 from tbp.monty.frameworks.models.sensor_modules import (
+    DepthAttentionSM,
     FeatureChangeFilter,
-    ObservationProcessor,
 )
+from tbp.monty.frameworks.sensors import SensorID
 from tbp.monty.geometry import SurfacePoseVectors
 
 
@@ -91,51 +96,104 @@ class FeatureChangeFilterTest(unittest.TestCase):
         self.assertEqual(result.process_features_in_lm, valid and feature_changed)
 
 
-class ObservationProcessorOnObjectFlagsTest(unittest.TestCase):
+class DepthAttentionSMTest(unittest.TestCase):
     @staticmethod
-    def _make_obs(semantic_patch: np.ndarray) -> dict[str, np.ndarray]:
-        h, w = semantic_patch.shape
+    def _make_obs(
+        depth: np.ndarray,
+        *,
+        cam_pos: np.ndarray | None = None,
+        semantic_3d_flag: np.ndarray | None = None,
+        semantic: np.ndarray | None = None,
+    ) -> dict[str, np.ndarray]:
+        h, w = depth.shape
         xs, ys = np.meshgrid(np.linspace(-0.01, 0.01, w), np.linspace(-0.01, 0.01, h))
-        zs = np.full((h, w), 0.05)
-        sem_3d = np.stack([xs, ys, zs, semantic_patch.astype(float)], axis=-1).reshape(
-            -1, 4
+        flags = (
+            np.zeros_like(depth, dtype=float)
+            if semantic_3d_flag is None
+            else semantic_3d_flag.astype(float)
         )
-        return {
+        sem_3d = np.stack([xs, ys, depth, flags], axis=-1).reshape(-1, 4)
+        cam_to_world = np.eye(4, dtype=np.float64)
+        if cam_pos is not None:
+            cam_to_world[:3, 3] = cam_pos
+        obs: dict[str, np.ndarray] = {
             "semantic_3d": sem_3d,
-            "sensor_frame_data": sem_3d.copy(),
-            "cam_to_world": np.eye(4),
-            "rgba": np.zeros((h, w, 4), dtype=np.uint8),
-            "depth": zs,
+            "depth": depth,
+            "cam_to_world": cam_to_world,
         }
+        if semantic is not None:
+            obs["semantic"] = semantic
+        return obs
 
-    def test_center_and_patch_on_object_flags(self) -> None:
-        proc = ObservationProcessor(
-            features=["center_on_object", "patch_on_object", "pose_vectors"],
-            sensor_module_id="patch",
+    def test_step_returns_none_and_exposes_all_valid_depth_points(self) -> None:
+        sm = DepthAttentionSM(sensor_module_id="attention_patch", max_valid_depth=1.0)
+        # Mix of foreground (0.03), target-depth (0.05), and void (1000.0) pixels.
+        # Even when semantic_3d[:, 3] has 0s (simulating bimodal surface masking),
+        # DepthAttentionSM keeps all valid depth pixels (< max_valid_depth).
+        depth = np.array(
+            [
+                [0.03, 0.05],
+                [1000.0, 0.0],
+            ],
+            dtype=np.float64,
         )
+        cam_pos = np.array([0.1, 0.2, 0.3])
+        obs = self._make_obs(depth, cam_pos=cam_pos)
 
-        # Case 1: Empty patch -> both False
-        sem_empty = np.zeros((8, 8), dtype=int)
-        p_empty = proc.process(self._make_obs(sem_empty))
-        self.assertEqual(p_empty.morphological_features["center_on_object"], 0.0)
-        self.assertEqual(p_empty.morphological_features["patch_on_object"], 0.0)
-        self.assertFalse(p_empty.get_center_on_object())
-        self.assertFalse(p_empty.get_patch_on_object())
+        result = sm.step(MagicMock(), obs, motor_only_step=False)
 
-        # Case 2: Edge pixel only -> center False, patch True
-        sem_edge = np.zeros((8, 8), dtype=int)
-        sem_edge[0, 0] = 1
-        p_edge = proc.process(self._make_obs(sem_edge))
-        self.assertEqual(p_edge.morphological_features["center_on_object"], 0.0)
-        self.assertEqual(p_edge.morphological_features["patch_on_object"], 1.0)
-        self.assertFalse(p_edge.get_center_on_object())
-        self.assertTrue(p_edge.get_patch_on_object())
-        self.assertFalse(p_edge.process_features_in_lm)
+        self.assertIsNone(result)
+        depth_obs = sm.depth_observation()
+        self.assertIsInstance(depth_obs, DepthObservation)
+        assert depth_obs is not None
+        self.assertEqual(depth_obs.sensor_module_id, "attention_patch")
+        self.assertEqual(depth_obs.points_3d.shape, (2, 3))
+        npt.assert_allclose(depth_obs.points_3d[:, 2], np.array([0.03, 0.05]))
+        npt.assert_allclose(depth_obs.sensor_position, cam_pos)
 
-        # Case 3: Full patch on object -> both True
-        sem_full = np.ones((8, 8), dtype=int)
-        p_full = proc.process(self._make_obs(sem_full))
-        self.assertEqual(p_full.morphological_features["center_on_object"], 1.0)
-        self.assertEqual(p_full.morphological_features["patch_on_object"], 1.0)
-        self.assertTrue(p_full.get_center_on_object())
-        self.assertTrue(p_full.get_patch_on_object())
+    def test_uses_semantic_mask_when_present(self) -> None:
+        sm = DepthAttentionSM(sensor_module_id="attention_patch")
+        depth = np.array([[0.03, 0.05], [0.04, 0.06]], dtype=np.float64)
+        semantic = np.array([[1, 0], [0, 2]], dtype=int)
+        obs = self._make_obs(depth, semantic=semantic)
+
+        sm.step(MagicMock(), obs)
+        depth_obs = sm.depth_observation()
+        assert depth_obs is not None
+        self.assertEqual(depth_obs.points_3d.shape, (2, 3))
+        npt.assert_allclose(depth_obs.points_3d[:, 2], np.array([0.03, 0.06]))
+
+    def test_motor_only_step_and_reset_clear_depth_observation(self) -> None:
+        sm = DepthAttentionSM(sensor_module_id="attention_patch")
+        depth = np.full((2, 2), 0.04, dtype=np.float64)
+        sm.step(MagicMock(), self._make_obs(depth))
+        self.assertIsNotNone(sm.depth_observation())
+
+        sm.step(MagicMock(), self._make_obs(depth), motor_only_step=True)
+        self.assertIsNone(sm.depth_observation())
+
+        sm.step(MagicMock(), self._make_obs(depth))
+        self.assertIsNotNone(sm.depth_observation())
+        sm.reset()
+        self.assertIsNone(sm.depth_observation())
+
+    def test_falls_back_to_sensor_state_position_without_cam_to_world(self) -> None:
+        sm = DepthAttentionSM(sensor_module_id="attention_patch")
+        agent_state = AgentState(
+            sensors={
+                SensorID("attention_patch"): SensorState(
+                    position=np.array([0.0, 0.0, 0.0]),
+                    rotation=qt.one,
+                )
+            },
+            position=np.array([0.0, 1.5, 0.2]),
+            rotation=qt.one,
+        )
+        sm.update_state(agent_state)
+        obs = self._make_obs(np.full((2, 2), 0.05, dtype=np.float64))
+        del obs["cam_to_world"]
+
+        sm.step(MagicMock(), obs)
+        depth_obs = sm.depth_observation()
+        assert depth_obs is not None
+        npt.assert_allclose(depth_obs.sensor_position, np.array([0.0, 1.5, 0.2]))

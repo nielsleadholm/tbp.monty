@@ -15,12 +15,13 @@ import numpy.testing as nptest
 from hypothesis import given
 
 from tbp.monty.attention.null_observation import (
+    DepthObservation,
     NoopNullObservationPolicy,
     TopDownNullObservationPolicy,
 )
 from tbp.monty.attention.telemetry import DefaultAttentionSystemTelemetry
 from tbp.monty.attention.voxel_grid import VoxelGrid
-from tbp.monty.cmp import Message, NullMessage
+from tbp.monty.cmp import AttentionRegion, Message, NullMessage
 from tbp.monty.geometry import SurfacePoseVectors
 from tests.unit.attention import strategies
 
@@ -30,19 +31,14 @@ def _sm_percept(
     *,
     process_features_in_lm: bool = True,
     on_object: bool = True,
-    patch_on_object: bool | None = None,
-    patch_min_depth: float | None = None,
     sender_id: str = "patch",
 ) -> Message:
-    if patch_on_object is None:
-        patch_on_object = on_object
     return Message(
         location=location,
         morphological_features={
             "pose_vectors": SurfacePoseVectors(np.eye(3)),
             "pose_fully_defined": True,
-            "center_on_object": float(on_object),
-            "patch_on_object": float(patch_on_object),
+            "on_object": float(on_object),
         },
         non_morphological_features={},
         confidence=1.0,
@@ -50,7 +46,6 @@ def _sm_percept(
         sender_id=sender_id,
         sender_type="SM",
         process_features_in_lm=process_features_in_lm,
-        patch_min_depth=patch_min_depth,
     )
 
 
@@ -127,16 +122,21 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
                 process_features_in_lm=False,
                 sender_id="patch_1",
             ),
+            None,
         ]
 
         result = TopDownNullObservationPolicy()(grid, percepts, telemetry=telemetry)
 
         self.assertIsNotNone(result)
         assert result is not None
-        self.assertEqual(len(result), 2)
+        self.assertEqual(len(result), 3)
+        self.assertIsNone(result[2])
         expected_center = np.array([0.025, 0.035, 0.045])
-        for msg, expected_sender in zip(result, ["patch_0", "patch_1"], strict=True):
+        for msg, expected_sender in zip(
+            result[:2], ["patch_0", "patch_1"], strict=True
+        ):
             self.assertIsInstance(msg, NullMessage)
+            assert msg is not None
             self.assertTrue(msg.is_null())
             self.assertEqual(msg.sender_id, expected_sender)
             nptest.assert_allclose(msg.location, expected_center)
@@ -210,7 +210,6 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         voxel_size: float,
         voxels: list[tuple[int, int, int]],
     ) -> None:
-        # Mark first voxel top-down with higher weight, second with lower weight.
         weights = np.linspace(0.2, 1.0, len(voxels))
         top_down = np.zeros(len(voxels), dtype=bool)
         top_down[-1] = True
@@ -221,7 +220,6 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
             weights=weights,
             top_down=top_down,
         )
-        # Put percept far away outside all voxels.
         far_coord = (strategies.MAX_VOXEL_COORDINATE + 50) * voxel_size
         percepts = [_sm_percept(np.array([far_coord, far_coord, far_coord]))]
 
@@ -235,6 +233,7 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         self.assertTrue(grid.top_down_voxels().empty)
 
     def test_occluded_foreground_percept_suppresses_null_and_clears_tag(self) -> None:
+        # Fallback path without DepthObservation:
         # Target voxel (0, 0, 10) has center at (0.0025, 0.0025, 0.0525).
         # Camera at (0.0025, 0.0025, 0.0) looks along +z toward the target (d=52.5mm).
         # Foreground surface hits at z=0.030 (22.5mm in front of target, perp=0mm).
@@ -260,8 +259,6 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         self.assertTrue(events[0]["occluded"])
 
     def test_background_percept_behind_goal_still_emits_null(self) -> None:
-        # Target center at z=0.0525; camera at z=0.0; ray passes through empty
-        # target voxel and hits a surface behind it at z=0.080 -> genuine null!
         grid = VoxelGrid(
             voxel_size=0.005,
             voxels=[(0, 0, 10)],
@@ -279,45 +276,6 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         self.assertIsNotNone(result)
         assert result is not None
         self.assertTrue(result[0].is_null())
-        events = telemetry.state_dict()["null_observations"]
-        self.assertFalse(events[0]["hit"])
-        self.assertFalse(events[0]["occluded"])
-
-    def test_lateral_foreground_percept_outside_corridor_still_emits_null(
-        self,
-    ) -> None:
-        # Peripheral SM hits closer in z (z=0.030), but 30 mm off-axis (> 1.5*5mm).
-        # Does NOT occlude line of sight to the target -> still a genuine null!
-        grid = VoxelGrid(
-            voxel_size=0.005,
-            voxels=[(0, 0, 10)],
-            weights=np.array([1.0]),
-            top_down=np.array([True]),
-        )
-        telemetry = DefaultAttentionSystemTelemetry()
-        percepts = [
-            _sm_percept(
-                np.array([0.0025, 0.0025, 0.0525]),
-                on_object=False,
-                process_features_in_lm=False,
-                sender_id="patch",
-            ),
-            _sm_percept(
-                np.array([0.0325, 0.0025, 0.030]),
-                on_object=True,
-                sender_id="patch_periph_0",
-            ),
-        ]
-        cam = np.array([0.0025, 0.0025, 0.0])
-        sensor_positions = {"patch": cam, "patch_periph_0": cam}
-
-        result = TopDownNullObservationPolicy()(
-            grid, percepts, telemetry=telemetry, sensor_positions=sensor_positions
-        )
-
-        self.assertIsNotNone(result)
-        assert result is not None
-        self.assertTrue(all(m.is_null() for m in result))
         events = telemetry.state_dict()["null_observations"]
         self.assertFalse(events[0]["hit"])
         self.assertFalse(events[0]["occluded"])
@@ -347,61 +305,124 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         assert result is not None
         self.assertTrue(result[0].is_null())
 
-    def test_patch_on_object_edge_graze_suppresses_null_and_clears_tag(self) -> None:
-        # Center pixel missed the object (center_on_object=False, far void loc),
-        # but object elements are still visible in the patch (patch_on_object=True).
-        grid = VoxelGrid(
-            voxel_size=0.005,
-            voxels=[(0, 0, 10)],
-            weights=np.array([1.0]),
-            top_down=np.array([True]),
+    # ------------------------------------------------------------------
+    # Full receptive-field DepthObservation tests
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _gaussian_grid(center: np.ndarray, voxel_size: float = 0.005) -> VoxelGrid:
+        region = AttentionRegion.gaussian_like(
+            locations=center.reshape(1, 3),
+            weight=AttentionRegion.MAX_WEIGHT,
+            spacing=voxel_size,
+            top_down=True,
         )
+        voxels = [
+            tuple(v)
+            for v in np.floor(region.locations / voxel_size).astype(int).tolist()
+        ]
+        return VoxelGrid(
+            voxel_size=voxel_size,
+            voxels=voxels,
+            weights=region.weights,
+            top_down=region.top_down,
+        )
+
+    def test_depth_observation_hit_in_neighbor_voxel_suppresses_null(self) -> None:
+        # Center of 3x3x3 cube is voxel (0, 0, 10): [0, 5mm] x [0, 5mm] x [50, 55mm].
+        # Neighbor voxel (1, 0, 10) spans x in [0.005, 0.010].
+        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
         telemetry = DefaultAttentionSystemTelemetry()
+        # Primary patch missed the object (off-object), but attention_patch sees a
+        # surface pixel inside neighbor voxel (1, 0, 10).
         percepts = [
             _sm_percept(
-                np.array([0.0, 0.0, 800.0]),
+                np.array([0.0025, 0.0025, 800.0]),
                 process_features_in_lm=False,
                 on_object=False,
-                patch_on_object=True,
                 sender_id="patch",
+            ),
+            None,  # view_finder
+            None,  # attention_patch
+        ]
+        depth_obs = [
+            DepthObservation(
+                sensor_module_id="attention_patch",
+                points_3d=np.array([[0.007, 0.0025, 0.052]]),
+                sensor_position=np.array([0.0025, 0.0025, 0.0]),
             )
         ]
 
-        result = TopDownNullObservationPolicy()(grid, percepts, telemetry=telemetry)
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, telemetry=telemetry, depth_observations=depth_obs
+        )
 
         self.assertIsNone(result)
         self.assertTrue(grid.top_down_voxels().empty)
         events = telemetry.state_dict()["null_observations"]
         self.assertEqual(len(events), 1)
-        self.assertFalse(events[0]["hit"])
-        self.assertTrue(events[0]["patch_hit"])
+        self.assertTrue(events[0]["hit"])
         self.assertFalse(events[0]["occluded"])
 
-    def test_patch_on_object_far_behind_goal_still_emits_null(self) -> None:
-        # Target voxel (0, 0, 10) center at z=0.0525; camera at z=0 -> d_goal=52.5mm.
-        # Patch sees surface far behind goal (patch_min_depth=135mm > 52.5 + 7.5mm) ->
-        # NOT a patch hit -> emits NullMessage!
-        grid = VoxelGrid(
-            voxel_size=0.005,
-            voxels=[(0, 0, 10)],
-            weights=np.array([1.0]),
-            top_down=np.array([True]),
-        )
+    def test_depth_observation_empty_receptive_field_emits_null(self) -> None:
+        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
         telemetry = DefaultAttentionSystemTelemetry()
         percepts = [
             _sm_percept(
                 np.array([0.0025, 0.0025, 800.0]),
                 process_features_in_lm=False,
                 on_object=False,
-                patch_on_object=True,
-                patch_min_depth=0.135,
                 sender_id="patch",
+            ),
+            None,
+            None,
+        ]
+        depth_obs = [
+            DepthObservation(
+                sensor_module_id="attention_patch",
+                points_3d=np.empty((0, 3), dtype=np.float64),
+                sensor_position=np.array([0.0025, 0.0025, 0.0]),
             )
         ]
-        sensor_positions = {"patch": np.array([0.0025, 0.0025, 0.0])}
 
         result = TopDownNullObservationPolicy()(
-            grid, percepts, telemetry=telemetry, sensor_positions=sensor_positions
+            grid, percepts, telemetry=telemetry, depth_observations=depth_obs
+        )
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(len(result), 3)
+        self.assertIsInstance(result[0], NullMessage)
+        assert result[0] is not None
+        nptest.assert_allclose(result[0].location, np.array([0.0025, 0.0025, 0.0525]))
+        self.assertIsNone(result[1])
+        self.assertIsNone(result[2])
+        events = telemetry.state_dict()["null_observations"]
+        self.assertFalse(events[0]["hit"])
+        self.assertFalse(events[0]["occluded"])
+
+    def test_depth_observation_background_behind_cube_emits_null(self) -> None:
+        # 3x3x3 cube spans z in [0.045, 0.060]. Surface behind it at z=0.090 does
+        # not hit or occlude the cube -> genuine null.
+        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
+        telemetry = DefaultAttentionSystemTelemetry()
+        percepts = [
+            _sm_percept(np.array([0.0025, 0.0025, 0.090]), sender_id="patch"),
+            None,
+            None,
+        ]
+        depth_obs = [
+            DepthObservation(
+                sensor_module_id="attention_patch",
+                points_3d=np.array(
+                    [[0.0025, 0.0025, 0.090], [0.005, 0.001, 0.120]]
+                ),
+                sensor_position=np.array([0.0025, 0.0025, 0.0]),
+            )
+        ]
+
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, telemetry=telemetry, depth_observations=depth_obs
         )
 
         self.assertIsNotNone(result)
@@ -409,35 +430,105 @@ class TopDownNullObservationPolicyTest(unittest.TestCase):
         self.assertTrue(result[0].is_null())
         events = telemetry.state_dict()["null_observations"]
         self.assertFalse(events[0]["hit"])
-        self.assertFalse(events[0]["patch_hit"])
         self.assertFalse(events[0]["occluded"])
 
-    def test_patch_on_object_at_goal_depth_suppresses_null(self) -> None:
-        # Same setup (d_goal=52.5mm), but patch sees surface edge at 55mm
-        # (<= 52.5 + 7.5mm) -> patch_hit=True -> suppresses NullMessage.
-        grid = VoxelGrid(
-            voxel_size=0.005,
-            voxels=[(0, 0, 10)],
-            weights=np.array([1.0]),
-            top_down=np.array([True]),
-        )
+    def test_depth_observation_foreground_occluder_suppresses_null(self) -> None:
+        # 3x3x3 cube spans x,y in [-0.005, 0.010], z in [0.045, 0.060].
+        # Camera at (0.0025, 0.0025, 0.0). Foreground point at (0.004, 0.0025, 0.025)
+        # has ray passing through (0.0052, 0.0025, 0.045) -> enters cube at t > 1!
+        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
         telemetry = DefaultAttentionSystemTelemetry()
         percepts = [
             _sm_percept(
                 np.array([0.0025, 0.0025, 800.0]),
                 process_features_in_lm=False,
                 on_object=False,
-                patch_on_object=True,
-                patch_min_depth=0.055,
                 sender_id="patch",
+            ),
+            None,
+            None,
+        ]
+        depth_obs = [
+            DepthObservation(
+                sensor_module_id="attention_patch",
+                points_3d=np.array([[0.004, 0.0025, 0.025]]),
+                sensor_position=np.array([0.0025, 0.0025, 0.0]),
             )
         ]
-        sensor_positions = {"patch": np.array([0.0025, 0.0025, 0.0])}
 
         result = TopDownNullObservationPolicy()(
-            grid, percepts, telemetry=telemetry, sensor_positions=sensor_positions
+            grid, percepts, telemetry=telemetry, depth_observations=depth_obs
         )
 
         self.assertIsNone(result)
+        self.assertTrue(grid.top_down_voxels().empty)
         events = telemetry.state_dict()["null_observations"]
-        self.assertTrue(events[0]["patch_hit"])
+        self.assertFalse(events[0]["hit"])
+        self.assertTrue(events[0]["occluded"])
+
+    def test_depth_observation_lateral_foreground_outside_frustum_emits_null(
+        self,
+    ) -> None:
+        # 3x3x3 cube spans x,y in [-0.005, 0.010], z in [0.045, 0.060].
+        # Camera at (0.0025, 0.0025, 0.0). Point at (0.012, 0.0025, 0.025) has ray
+        # going to x = 0.0025 + (0.0095 / 0.025) * 0.045 = 0.0196 at z=0.045,
+        # completely missing the cube -> NOT occluded -> emits null.
+        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
+        telemetry = DefaultAttentionSystemTelemetry()
+        percepts = [
+            _sm_percept(
+                np.array([0.0025, 0.0025, 800.0]),
+                process_features_in_lm=False,
+                on_object=False,
+                sender_id="patch",
+            ),
+            None,
+            None,
+        ]
+        depth_obs = [
+            DepthObservation(
+                sensor_module_id="attention_patch",
+                points_3d=np.array([[0.012, 0.0025, 0.025]]),
+                sensor_position=np.array([0.0025, 0.0025, 0.0]),
+            )
+        ]
+
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, telemetry=telemetry, depth_observations=depth_obs
+        )
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertTrue(result[0].is_null())
+        events = telemetry.state_dict()["null_observations"]
+        self.assertFalse(events[0]["hit"])
+        self.assertFalse(events[0]["occluded"])
+
+    def test_depth_observation_disjoint_second_goal_does_not_expand_occlusion_box(
+        self,
+    ) -> None:
+        # Target voxel (0, 0, 10) (weight 1.0) and distant second top-down voxel
+        # (20, 0, 10) (weight 0.5). A foreground point aimed between them at
+        # x=0.05, z=0.025 must NOT occlude the target voxel's local box.
+        grid = VoxelGrid(
+            voxel_size=0.005,
+            voxels=[(0, 0, 10), (20, 0, 10)],
+            weights=np.array([1.0, 0.5]),
+            top_down=np.array([True, True]),
+        )
+        percepts = [_sm_percept(np.array([0.0, 0.0, 800.0]), on_object=False)]
+        depth_obs = [
+            DepthObservation(
+                sensor_module_id="attention_patch",
+                points_3d=np.array([[0.05, 0.0025, 0.025]]),
+                sensor_position=np.array([0.05, 0.0025, 0.0]),
+            )
+        ]
+
+        result = TopDownNullObservationPolicy()(
+            grid, percepts, depth_observations=depth_obs
+        )
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertTrue(result[0].is_null())

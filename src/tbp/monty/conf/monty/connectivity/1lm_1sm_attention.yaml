@@ -3,12 +3,7 @@
 sm_to_agent_dict:
   patch: agent_id_0
   view_finder: agent_id_0
-  patch_periph_0: agent_id_0
-  patch_periph_1: agent_id_0
-  patch_periph_2: agent_id_0
-  patch_periph_3: agent_id_0
-  patch_periph_4: agent_id_0
-  patch_periph_5: agent_id_0
+  attention_patch: agent_id_0
 sm_to_lm_matrix:
 - - 0
 lm_to_lm_matrix: null

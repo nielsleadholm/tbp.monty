@@ -20,6 +20,7 @@ from tbp.monty.attention.decay import LinearWeightDecay, VoxelGridWeightDecay
 from tbp.monty.attention.goal_filter import GoalFilter, HardGoalFilter
 from tbp.monty.attention.merge import Union, VoxelGridMerge
 from tbp.monty.attention.null_observation import (
+    DepthObservation,
     NoopNullObservationPolicy,
     NullObservationPolicy,
 )
@@ -48,6 +49,7 @@ class AttentionSystem(Protocol):
         percepts: Sequence[Message | None],
         *,
         sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,
+        depth_observations: Sequence[DepthObservation] | None = None,
     ) -> list[Message | None]: ...
 
     def reset(self) -> None: ...
@@ -68,6 +70,7 @@ class NoopAttentionSystem(AttentionSystem):
         percepts: Sequence[Message | None],
         *,
         sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,  # noqa: ARG002
+        depth_observations: Sequence[DepthObservation] | None = None,  # noqa: ARG002
     ) -> list[Message | None]:
         return list(percepts)
 
@@ -149,6 +152,7 @@ class DefaultAttentionSystem(AttentionSystem):
         percepts: Sequence[Message | None],
         *,
         sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,
+        depth_observations: Sequence[DepthObservation] | None = None,
     ) -> list[Message | None]:
         """Evaluate top-down expectations and filter sensory percepts.
 
@@ -160,7 +164,11 @@ class DefaultAttentionSystem(AttentionSystem):
             percepts: Raw sensor-module percepts for the current step (may include
                 ``None`` entries from non-CMP sensor modules like view_finder).
             sensor_positions: Optional mapping from sensor module ID to its 3D
-                world position, used for occlusion checks in the null policy.
+                world position, used for fallback occlusion checks in the null
+                policy when no depth observations are supplied.
+            depth_observations: Optional sequence of full receptive-field depth
+                observations (e.g. from ``DepthAttentionSM``), used directly for
+                top-down visibility and occlusion checks.
 
         Returns:
             Percepts to deliver to the learning modules, preserving index alignment.
@@ -170,6 +178,7 @@ class DefaultAttentionSystem(AttentionSystem):
             percepts,
             telemetry=self._telemetry,
             sensor_positions=sensor_positions,
+            depth_observations=depth_observations,
         )
         if nulls is not None:
             return nulls
