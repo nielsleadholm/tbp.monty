@@ -10,8 +10,8 @@
 
 Reads logged ``eval_stats.csv`` and ``detailed_run_stats.json`` files produced
 by:
-  - ``eval_subgraph_objects_dist_agent`` (and ``no_null_obs/...`` control)
-  - ``eval_subgraph_objects_surf_agent`` (and ``no_null_obs/...`` control)
+  - ``eval_subgraph_objects_dist_agent`` (and ``no_absent_attended_percept/...`` control)
+  - ``eval_subgraph_objects_surf_agent`` (and ``no_absent_attended_percept/...`` control)
 
 Produces two figures:
   1. ``subgraph_eval_summary.png`` — per-object accuracy and evidence-gap
@@ -21,7 +21,7 @@ Produces two figures:
      evidence diverges (paired against the identical-seed control episode).
 
 Usage:
-    python tools/null_observation_demo/plot_subgraph_eval_results.py
+    python tools/absent_attended_percept_demo/plot_subgraph_eval_results.py
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ def _load_episode_curves(json_path: Path, target_ep_ids: set[int]) -> dict[int, 
                 for step_ev in evs
             ]
             null_steps = [
-                i for i, flag in enumerate(lm.get("null_observation_steps", [])) if flag
+                i for i, flag in enumerate(lm.get("absent_attended_percept_steps", lm.get("null_observation_steps", []))) if flag
             ]
             out[ep_id] = {
                 "target": tgt,
@@ -120,7 +120,7 @@ def _pick_representative_episode(
                 continue
             lm = ep["LM_0"]
             nulls = [
-                i for i, flag in enumerate(lm.get("null_observation_steps", [])) if flag
+                i for i, flag in enumerate(lm.get("absent_attended_percept_steps", lm.get("null_observation_steps", []))) if flag
             ]
             if not nulls:
                 continue
@@ -174,13 +174,13 @@ def plot_summary(logs_dir: Path, output_path: Path) -> None:
             axes[0],
             "Distant Agent (14 rotations x 4 objects)",
             "eval_subgraph_objects_dist_agent",
-            "eval_subgraph_objects_dist_agent_no_null_obs",
+            "eval_subgraph_objects_dist_agent_no_absent_attended_percept",
         ),
         (
             axes[1],
             "Surface Agent (14 rotations x 4 objects)",
             "eval_subgraph_objects_surf_agent",
-            "eval_subgraph_objects_surf_agent_no_null_obs",
+            "eval_subgraph_objects_surf_agent_no_absent_attended_percept",
         ),
     ]
 
@@ -283,25 +283,25 @@ def plot_divergence(logs_dir: Path, output_path: Path) -> None:
         (
             "Distant Agent — b_vertical_bar vs. a_letter_i",
             "eval_subgraph_objects_dist_agent",
-            "eval_subgraph_objects_dist_agent_no_null_obs",
+            "eval_subgraph_objects_dist_agent_no_absent_attended_percept",
             "b_vertical_bar",
         ),
         (
             "Distant Agent — d_cup vs. c_mug",
             "eval_subgraph_objects_dist_agent",
-            "eval_subgraph_objects_dist_agent_no_null_obs",
+            "eval_subgraph_objects_dist_agent_no_absent_attended_percept",
             "d_cup",
         ),
         (
             "Surface Agent — b_vertical_bar vs. a_letter_i",
             "eval_subgraph_objects_surf_agent",
-            "eval_subgraph_objects_surf_agent_no_null_obs",
+            "eval_subgraph_objects_surf_agent_no_absent_attended_percept",
             "b_vertical_bar",
         ),
         (
             "Surface Agent — d_cup vs. c_mug",
             "eval_subgraph_objects_surf_agent",
-            "eval_subgraph_objects_surf_agent_no_null_obs",
+            "eval_subgraph_objects_surf_agent_no_absent_attended_percept",
             "d_cup",
         ),
     ]
@@ -428,7 +428,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/null_observation_demo/output"),
+        default=Path("tools/absent_attended_percept_demo/output"),
         help="Directory where plots will be saved.",
     )
     args = parser.parse_args()

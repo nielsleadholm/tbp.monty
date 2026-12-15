@@ -20,12 +20,12 @@ from hypothesis.extra.numpy import arrays
 
 from tbp.monty.attention.voxel_grid import voxelize_points
 from tbp.monty.cmp import (
+    AbsentAttendedPercept,
     AttentionRegion,
     Goal,
     Message,
-    NullMessage,
+    encode_absent_attended_percept,
     encode_goal,
-    encode_null_message,
     location_mean,
 )
 from tbp.monty.frameworks.models.buffer import BufferEncoder
@@ -381,58 +381,58 @@ class AttentionRegionTest(unittest.TestCase):
             )
 
 
-class NullMessageTest(unittest.TestCase):
-    def test_null_message_flags_and_methods(self) -> None:
+class AbsentAttendedPerceptTest(unittest.TestCase):
+    def test_absent_attended_percept_flags_and_methods(self) -> None:
         loc = np.array([0.1, 0.2, 0.3])
-        msg = NullMessage(
+        percept = AbsentAttendedPercept(
             location=loc,
             sender_id="patch",
             info={"voxel": (1, 2, 3), "weight": 1.0, "source": "attention"},
         )
-        np.testing.assert_array_equal(msg.location, loc)
-        self.assertTrue(msg.is_null())
-        self.assertTrue(msg.is_from_sm())
-        self.assertTrue(msg.pass_message)
-        self.assertTrue(msg.process_features_in_lm)
-        self.assertFalse(msg.get_on_object())
-        self.assertEqual(msg.sender_id, "patch")
-        self.assertEqual(msg.sender_type, "SM")
-        self.assertEqual(msg.morphological_features, {})
-        self.assertEqual(msg.non_morphological_features, {})
-        self.assertEqual(msg._semantic_id, 0)
-        self.assertEqual(msg.info["source"], "attention")
+        np.testing.assert_array_equal(percept.location, loc)
+        self.assertTrue(percept.is_absent_attended_percept())
+        self.assertTrue(percept.is_from_sm())
+        self.assertTrue(percept.pass_message)
+        self.assertTrue(percept.process_features_in_lm)
+        self.assertFalse(percept.get_on_object())
+        self.assertEqual(percept.sender_id, "patch")
+        self.assertEqual(percept.sender_type, "SM")
+        self.assertEqual(percept.morphological_features, {})
+        self.assertEqual(percept.non_morphological_features, {})
+        self.assertEqual(percept._semantic_id, 0)
+        self.assertEqual(percept.info["source"], "attention")
 
         regular_msg = _message("SM", loc)
-        self.assertFalse(regular_msg.is_null())
+        self.assertFalse(regular_msg.is_absent_attended_percept())
 
-    def test_null_message_validation_errors(self) -> None:
+    def test_absent_attended_percept_validation_errors(self) -> None:
         with self.assertRaises(AssertionError):
-            NullMessage(location=None, sender_id="patch")  # type: ignore[arg-type]
+            AbsentAttendedPercept(location=None, sender_id="patch")  # type: ignore[arg-type]
         with self.assertRaises(AssertionError):
-            NullMessage(location=np.array([0.0, 1.0]), sender_id="patch")
+            AbsentAttendedPercept(location=np.array([0.0, 1.0]), sender_id="patch")
         with self.assertRaises(AssertionError):
-            NullMessage(
+            AbsentAttendedPercept(
                 location=np.zeros(3), sender_id="patch", confidence=1.5
             )
         with self.assertRaises(AssertionError):
-            NullMessage(
+            AbsentAttendedPercept(
                 location=np.zeros(3), sender_id=123  # type: ignore[arg-type]
             )
 
-    def test_encode_null_message_and_buffer_encoder(self) -> None:
-        msg = NullMessage(
+    def test_encode_absent_attended_percept_and_buffer_encoder(self) -> None:
+        percept = AbsentAttendedPercept(
             location=np.array([0.1, 0.2, 0.3]),
             sender_id="patch",
             confidence=0.9,
             info={"voxel": (1, 2, 3), "weight": 1.0},
         )
-        encoded = encode_null_message(msg)
-        self.assertEqual(encoded["type"], "NullMessage")
+        encoded = encode_absent_attended_percept(percept)
+        self.assertEqual(encoded["type"], "AbsentAttendedPercept")
         self.assertEqual(encoded["sender_id"], "patch")
         np.testing.assert_array_equal(encoded["location"], np.array([0.1, 0.2, 0.3]))
 
-        loaded = json.loads(json.dumps(msg, cls=BufferEncoder))
-        self.assertEqual(loaded["type"], "NullMessage")
+        loaded = json.loads(json.dumps(percept, cls=BufferEncoder))
+        self.assertEqual(loaded["type"], "AbsentAttendedPercept")
         self.assertEqual(loaded["sender_id"], "patch")
         self.assertEqual(loaded["location"], [0.1, 0.2, 0.3])
         self.assertEqual(loaded["info"]["voxel"], [1, 2, 3])

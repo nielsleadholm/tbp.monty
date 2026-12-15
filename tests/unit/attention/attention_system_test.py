@@ -16,16 +16,18 @@ import numpy as np
 import pandas as pd
 from hypothesis import given
 
+from tbp.monty.attention.absent_attended_percept import (
+    TopDownAbsentAttendedPerceptPolicy,
+)
 from tbp.monty.attention.attention_system import (
     AttentionRegion,
     DefaultAttentionSystem,
     NoopAttentionSystem,
 )
-from tbp.monty.attention.null_observation import TopDownNullObservationPolicy
 from tbp.monty.attention.percept_filter import HardPerceptFilter
 from tbp.monty.attention.telemetry import DefaultAttentionSystemTelemetry
 from tbp.monty.attention.voxel_grid import VoxelGrid
-from tbp.monty.cmp import Goal, Message, NullMessage
+from tbp.monty.cmp import AbsentAttendedPercept, Goal, Message
 from tbp.monty.geometry import SurfacePoseVectors
 from tests.strategies.cmp import attention_regions, goals
 from tests.unit.attention import strategies
@@ -318,7 +320,7 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         system = DefaultAttentionSystem(
             voxel_size=0.01,
             percept_filter=HardPerceptFilter(),
-            null_observation_policy=TopDownNullObservationPolicy(),
+            absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
             telemetry=telemetry,
         )
 
@@ -335,21 +337,22 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         # Pooling uses `any` for top_down -> (1, 1, 1) is top-down, (5, 5, 5) is not.
         self.assertEqual(list(system._grid.top_down_voxels().index), [(1, 1, 1)])
 
-        # Attend with a percept landing in the bottom-up voxel -> miss -> NullMessage!
+        # Attend with a percept landing in the bottom-up voxel -> miss ->
+        # AbsentAttendedPercept!
         out = system.attend([make_msg([0.055, 0.055, 0.055])])
         self.assertEqual(len(out), 1)
-        self.assertIsInstance(out[0], NullMessage)
+        self.assertIsInstance(out[0], AbsentAttendedPercept)
         np.testing.assert_allclose(out[0].location, np.array([0.015, 0.015, 0.015]))
 
         # Tag was consumed -> second attend with out-of-grid percept falls through
-        # to HardPerceptFilter instead of emitting another NullMessage.
+        # to HardPerceptFilter instead of emitting another AbsentAttendedPercept.
         out2 = system.attend([make_msg([0.995, 0.995, 0.995])])
         self.assertEqual(len(out2), 1)
-        self.assertFalse(out2[0].is_null())
+        self.assertFalse(out2[0].is_absent_attended_percept())
         self.assertFalse(out2[0].process_features_in_lm)
         self.assertEqual(telemetry.state_dict()["percept_filtering"], [["patch"]])
 
-    def test_gaussian_like_region_hits_neighbor_and_null_uses_center_voxel(
+    def test_gaussian_like_region_hits_neighbor_and_absent_uses_center_voxel(
         self,
     ) -> None:
         def make_msg(loc: list[float], *, on_object: bool = True) -> Message:
@@ -370,7 +373,7 @@ class DefaultAttentionSystemTest(unittest.TestCase):
 
         system = DefaultAttentionSystem(
             voxel_size=0.005,
-            null_observation_policy=TopDownNullObservationPolicy(),
+            absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
         )
         goal_loc = np.array([[0.012, 0.022, 0.032]])  # center voxel (2, 4, 6)
         region = AttentionRegion.gaussian_like(
@@ -386,15 +389,15 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         # Case 1: percept lands in a corner neighbor voxel (3, 5, 7) -> HIT!
         hit_out = system.attend([make_msg([0.017, 0.027, 0.037])])
         self.assertEqual(len(hit_out), 1)
-        self.assertFalse(hit_out[0].is_null())
+        self.assertFalse(hit_out[0].is_absent_attended_percept())
         # All 27 top-down flags were consumed.
         self.assertTrue(system._grid.top_down_voxels().empty)
 
-        # Case 2: re-propose and miss -> NullMessage located at center voxel (2, 4, 6)!
+        # Case 2: re-propose and miss -> AbsentAttendedPercept at center (2, 4, 6)!
         system.step([], [region])
         miss_out = system.attend([make_msg([0.2, 0.2, 0.2])])
         self.assertEqual(len(miss_out), 1)
-        self.assertIsInstance(miss_out[0], NullMessage)
+        self.assertIsInstance(miss_out[0], AbsentAttendedPercept)
         np.testing.assert_allclose(
             miss_out[0].location, np.array([0.0125, 0.0225, 0.0325])
         )

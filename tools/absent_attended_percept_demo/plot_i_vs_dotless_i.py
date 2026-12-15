@@ -9,13 +9,13 @@
 """Synthetic 'i' vs dotless-i visualization for top-down null observations.
 
 Demonstrates how a top-down attention expectation at the dot location ``(0, 4.5, 0)``
-produces a ``NullMessage`` when observing empty space above the dotless bar,
+produces a ``AbsentAttendedPercept`` when observing empty space above the dotless bar,
 force-removing the ``i`` hypotheses that predicted a dot while clamping dotless-i
 hypotheses unchanged.
 
 Usage:
-    python tools/null_observation_demo/plot_i_vs_dotless_i.py \
-        --output-dir tools/null_observation_demo/output
+    python tools/absent_attended_percept_demo/plot_i_vs_dotless_i.py \
+        --output-dir tools/absent_attended_percept_demo/output
 """
 
 from __future__ import annotations
@@ -27,7 +27,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from tbp.monty.attention.attention_system import DefaultAttentionSystem
-from tbp.monty.attention.null_observation import TopDownNullObservationPolicy
+from tbp.monty.attention.absent_attended_percept import (
+    TopDownAbsentAttendedPerceptPolicy,
+)
 from tbp.monty.attention.telemetry import DefaultAttentionSystemTelemetry
 from tbp.monty.cmp import AttentionRegion, Message
 from tbp.monty.context import RuntimeContext
@@ -182,7 +184,7 @@ def run_demo() -> dict:
     telemetry = DefaultAttentionSystemTelemetry()
     attention = DefaultAttentionSystem(
         voxel_size=voxel_size,
-        null_observation_policy=TopDownNullObservationPolicy(),
+        absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
         telemetry=telemetry,
     )
 
@@ -218,7 +220,7 @@ def run_demo() -> dict:
     # Capture displaced hypothesis locations right before null pruning
     raw_void_obs = make_off_object_observation(np.array([0.0, 4.5, -5.0]))
     attended_null = attention.attend([raw_void_obs])
-    assert attended_null[0] is not None and attended_null[0].is_null()
+    assert attended_null[0] is not None and attended_null[0].is_absent_attended_percept()
     null_loc = attended_null[0].location
 
     disp = null_loc - lm.buffer.last_location
@@ -239,7 +241,7 @@ def run_demo() -> dict:
         ),
     }
 
-    # Step 4: LM processes the NullMessage
+    # Step 4: LM processes the AbsentAttendedPercept
     null_step_idx = len(step_labels)
     lm.add_lm_processing_to_buffer_stats(lm_processed=True)
     lm.matching_step(ctx, attended_null)
@@ -431,7 +433,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/null_observation_demo/output"),
+        default=Path("tools/absent_attended_percept_demo/output"),
         help="Directory to write generated figures.",
     )
     args = parser.parse_args()

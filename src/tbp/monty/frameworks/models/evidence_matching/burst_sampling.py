@@ -74,7 +74,7 @@ class BurstSamplingTelemetry:
     evidence_slopes: npt.NDArray[np.float64]
     removed_ids: npt.NDArray[np.int_]
     max_slope: float
-    null_removed_ids: npt.NDArray[np.int_] = field(
+    absent_attended_percept_removed_ids: npt.NDArray[np.int_] = field(
         default_factory=lambda: np.array([], dtype=np.int_)
     )
 
@@ -141,7 +141,7 @@ class BurstSamplingHypothesesUpdater:
         past_weight: float = 1,
         present_weight: float = 1,
         umbilical_num_poses: int = 8,
-        null_observation_penalty: float = 5.0,
+        absent_attended_percept_penalty: float = 5.0,
     ):
         """Initializes the BurstSamplingHypothesesUpdater.
 
@@ -201,15 +201,15 @@ class BurstSamplingHypothesesUpdater:
             umbilical_num_poses: Number of sampled rotations in the direction of
                 the plane perpendicular to the surface normal. These are sampled at
                 umbilical points (i.e., points where PC directions are undefined).
-            null_observation_penalty: Maximum evidence subtracted from a hypothesis
-                on a null observation when its nearest stored node is at distance 0.
-                The penalty scales linearly down to 0 at ``max_distance`` (typically
-                the attention voxel size, or ``max_match_distance`` if unset).
-                Defaults to 5.0.
+            absent_attended_percept_penalty: Maximum evidence subtracted from a
+                hypothesis on an absent attended percept when its nearest stored
+                node is at distance 0. The penalty scales linearly down to 0 at
+                ``max_distance`` (typically the attention voxel size, or
+                ``max_match_distance`` if unset). Defaults to 5.0.
 
         Raises:
-            ValueError: If ``sampling_multiplier`` or ``null_observation_penalty``
-                is less than 0.
+            ValueError: If ``sampling_multiplier`` or
+                ``absent_attended_percept_penalty`` is less than 0.
             InvalidEvidenceThresholdConfig: If `evidence_threshold_config` is not
                 set to "all".
 
@@ -228,9 +228,9 @@ class BurstSamplingHypothesesUpdater:
         self.include_telemetry = include_telemetry
         self.initial_possible_poses = get_initial_possible_poses(initial_possible_poses)
         self.umbilical_num_poses = umbilical_num_poses
-        if null_observation_penalty < 0:
-            raise ValueError("null_observation_penalty should be >= 0")
-        self.null_observation_penalty = null_observation_penalty
+        if absent_attended_percept_penalty < 0:
+            raise ValueError("absent_attended_percept_penalty should be >= 0")
+        self.absent_attended_percept_penalty = absent_attended_percept_penalty
 
         # TODO: Dependency inject a constructed FeatureEvidenceScorer instead
         self._feature_evidence_scorer = DefaultFeatureEvidenceScorer(
@@ -451,14 +451,14 @@ class BurstSamplingHypothesesUpdater:
 
         return hypotheses_update, telemetry
 
-    def process_null_observation(
+    def process_absent_attended_percept(
         self,
         hypotheses: Hypotheses,
         graph_id: str,
         input_channel: str,
         cull_distance: float | None = None,
     ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
-        """Apply the two-zone null-observation rule to already-displaced hypotheses.
+        """Apply the two-zone absent-attended-percept rule to displaced hypotheses.
 
         Does not run slope-based deletion or sample new hypotheses; evaluates each
         hypothesis's L2 distance ``d`` to the nearest stored node of
@@ -466,7 +466,7 @@ class BurstSamplingHypothesesUpdater:
           - ``d <= cull_radius`` (``cull_distance`` if given, else
             ``max_match_distance / 4``, i.e. 2.5 mm): hypothesis is force-culled.
           - ``cull_radius < d < max_match_distance`` (2.5 mm to 10 mm): evidence
-            drops linearly from ``-null_observation_penalty`` (-5.0) at
+            drops linearly from ``-absent_attended_percept_penalty`` (-5.0) at
             ``cull_radius`` to ``0.0`` at ``max_match_distance``.
           - ``d >= max_match_distance``: evidence and slope are left unchanged
             (clamped).
@@ -474,7 +474,7 @@ class BurstSamplingHypothesesUpdater:
         Args:
             hypotheses: Already-displaced hypothesis space for ``graph_id``.
             graph_id: Identifier of the graph being updated.
-            input_channel: Sensor channel for the null observation.
+            input_channel: Sensor channel for the absent attended percept.
             cull_distance: Optional inner L2 cull radius (e.g. half the attention
                 voxel size). Defaults to ``max_match_distance / 4``.
 
@@ -502,14 +502,14 @@ class BurstSamplingHypothesesUpdater:
                         evidence_slopes=tracker.calculate_slopes(),
                         removed_ids=empty_ids,
                         max_slope=self._max_global_slope(),
-                        null_removed_ids=empty_ids,
+                        absent_attended_percept_removed_ids=empty_ids,
                     )
                 )
             else:
                 telemetry = {
                     "mlh_prediction_error": None,
-                    "null_removed_ids": empty_ids,
-                    "null_penalized_ids": empty_ids,
+                    "absent_attended_percept_removed_ids": empty_ids,
+                    "absent_attended_percept_penalized_ids": empty_ids,
                 }
             return hypotheses, telemetry
 
@@ -525,15 +525,15 @@ class BurstSamplingHypothesesUpdater:
         cull_radius = taper_radius / 4.0 if cull_distance is None else cull_distance
 
         cull_mask = dists <= cull_radius
-        null_removed_ids = np.flatnonzero(cull_mask).astype(int)
+        absent_attended_percept_removed_ids = np.flatnonzero(cull_mask).astype(int)
         surviving_local_ids = np.flatnonzero(~cull_mask).astype(int)
 
-        if len(null_removed_ids) > 0:
-            tracker.remove_hyp(null_removed_ids)
+        if len(absent_attended_percept_removed_ids) > 0:
+            tracker.remove_hyp(absent_attended_percept_removed_ids)
 
         if len(surviving_local_ids) == 0:
             surviving = Hypotheses.empty()
-            null_penalized_ids = np.array([], dtype=np.int_)
+            absent_attended_percept_penalized_ids = np.array([], dtype=np.int_)
             clamped_mask = np.array([], dtype=bool)
             mlh_prediction_error = 1.0
         else:
@@ -547,9 +547,9 @@ class BurstSamplingHypothesesUpdater:
                 )
             else:
                 taper = np.zeros_like(surv_dists)
-            penalties = taper * self.null_observation_penalty
+            penalties = taper * self.absent_attended_percept_penalty
             surviving_evidence = hypotheses.evidence[surviving_local_ids] - penalties
-            null_penalized_ids = surviving_local_ids[penalties > 0]
+            absent_attended_percept_penalized_ids = surviving_local_ids[penalties > 0]
             surviving = Hypotheses(
                 locations=hypotheses.locations[surviving_local_ids],
                 poses=hypotheses.poses[surviving_local_ids],
@@ -562,7 +562,7 @@ class BurstSamplingHypothesesUpdater:
             )
 
         tracker.update(surviving.evidence, num_channels=1, clamped_mask=clamped_mask)
-        all_removed_ids = null_removed_ids
+        all_removed_ids = absent_attended_percept_removed_ids
 
         if self.include_telemetry:
             telemetry = asdict(
@@ -575,15 +575,23 @@ class BurstSamplingHypothesesUpdater:
                     evidence_slopes=tracker.calculate_slopes(),
                     removed_ids=all_removed_ids,
                     max_slope=self._max_global_slope(),
-                    null_removed_ids=null_removed_ids,
+                    absent_attended_percept_removed_ids=(
+                        absent_attended_percept_removed_ids
+                    ),
                 )
             )
-            telemetry["null_penalized_ids"] = null_penalized_ids
+            telemetry["absent_attended_percept_penalized_ids"] = (
+                absent_attended_percept_penalized_ids
+            )
         else:
             telemetry = {
                 "mlh_prediction_error": mlh_prediction_error,
-                "null_removed_ids": null_removed_ids,
-                "null_penalized_ids": null_penalized_ids,
+                "absent_attended_percept_removed_ids": (
+                    absent_attended_percept_removed_ids
+                ),
+                "absent_attended_percept_penalized_ids": (
+                    absent_attended_percept_penalized_ids
+                ),
             }
 
         return surviving, telemetry

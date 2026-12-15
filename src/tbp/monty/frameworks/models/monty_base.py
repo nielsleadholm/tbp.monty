@@ -16,11 +16,11 @@ from collections.abc import Sequence
 import numpy as np
 
 from tbp.monty import telemetry
+from tbp.monty.attention.absent_attended_percept import DepthObservation
 from tbp.monty.attention.attention_system import (
     AttentionSystem,
     NoopAttentionSystem,
 )
-from tbp.monty.attention.null_observation import DepthObservation
 from tbp.monty.cmp import Goal, Message
 from tbp.monty.experiment.primary_target import PrimaryTarget
 from tbp.monty.frameworks.actions.actions import Action
@@ -36,7 +36,7 @@ from tbp.monty.frameworks.models.abstract_monty_classes import (
 from tbp.monty.frameworks.models.motor_system import MotorSystem
 from tbp.monty.frameworks.models.motor_system_state import ProprioceptiveState
 from tbp.monty.memento import Memento
-from tbp.monty.runtime import is_null_observation_step
+from tbp.monty.runtime import is_absent_attended_percept_step
 
 __all__ = ["MontyBase"]
 
@@ -299,8 +299,9 @@ class MontyBase(Monty):
             # If we have no sensory input, we also don't use LM input
             return combined_inputs
 
-        if is_null_observation_step(combined_inputs):
-            # When SM inputs are null observations, do not mix with LM-to-LM inputs
+        if is_absent_attended_percept_step(combined_inputs):
+            # When SM inputs are absent attended percepts, do not mix with
+            # LM-to-LM inputs
             return combined_inputs
 
         for lm_input in inputs_from_lms:

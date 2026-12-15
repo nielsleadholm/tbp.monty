@@ -25,10 +25,10 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 from scipy.spatial.transform import Rotation as ScipyRotation
 
 from tbp.monty.cmp import (
+    AbsentAttendedPercept,
     Goal,
-    NullMessage,
+    encode_absent_attended_percept,
     encode_goal,
-    encode_null_message,
     location_mean,
 )
 from tbp.monty.frameworks.actions.actions import Action, ActionJSONEncoder
@@ -94,7 +94,7 @@ class FeatureAtLocationBuffer:
             "matching_step_when_output_goal_set": [],
             "goal_state_achieved": [],
             "mlh_prediction_error": [],
-            "null_observation_steps": [],
+            "absent_attended_percept_steps": [],
         }
         self.start_time = time.time()
 
@@ -747,4 +747,4 @@ BufferEncoder.register(DictConfig, lambda obj: OmegaConf.to_object(obj))
 BufferEncoder.register(ListConfig, lambda obj: OmegaConf.to_object(obj))
 BufferEncoder.register(Rotation, lambda obj: obj.as_euler("xyz", degrees=True))
 BufferEncoder.register(Goal, encode_goal)
-BufferEncoder.register(NullMessage, encode_null_message)
+BufferEncoder.register(AbsentAttendedPercept, encode_absent_attended_percept)

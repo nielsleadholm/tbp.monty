@@ -17,7 +17,7 @@ Trains an ``EvidenceGraphLM`` (with ``BurstSamplingHypothesesUpdater`` and
 ``EvidenceGoalGenerator``) in MuJoCo using a surface agent, then evaluates on
 ``cup`` under two conditions from the identical initial pose and seed:
   1. Baseline (``NoopAttentionSystem``)
-  2. Null observations (``DefaultAttentionSystem`` + ``TopDownNullObservationPolicy``)
+  2. Null observations (``DefaultAttentionSystem`` + ``TopDownAbsentAttendedPerceptPolicy``)
 
 Saves a multi-panel visualization showing the rendered 3D MuJoCo objects, the
 empty-space jump view at the expected handle location, 3D hypothesis pruning on
@@ -25,8 +25,8 @@ the null step, and evidence / hypothesis-count trajectories comparing baseline
 vs. null observations.
 
 Usage:
-    python tools/null_observation_demo/plot_cup_vs_mug_3d.py \
-        --output-dir tools/null_observation_demo/output
+    python tools/absent_attended_percept_demo/plot_cup_vs_mug_3d.py \
+        --output-dir tools/absent_attended_percept_demo/output
 """
 
 from __future__ import annotations
@@ -46,7 +46,9 @@ from tbp.monty.attention.attention_system import (
     DefaultAttentionSystem,
     NoopAttentionSystem,
 )
-from tbp.monty.attention.null_observation import TopDownNullObservationPolicy
+from tbp.monty.attention.absent_attended_percept import (
+    TopDownAbsentAttendedPerceptPolicy,
+)
 from tbp.monty.attention.telemetry import DefaultAttentionSystemTelemetry
 from tbp.monty.context import RuntimeContext
 from tbp.monty.experiment.primary_target import PrimaryTarget
@@ -708,7 +710,7 @@ def _run_eval_episode(
     assets_dir: Path,
     trained_lm: EvidenceGraphLM,
     *,
-    use_null_observations: bool,
+    use_absent_attended_percepts: bool,
     max_steps: int = 160,
     max_matching_steps: int = 21,
     voxel_size: float = 0.005,
@@ -718,13 +720,13 @@ def _run_eval_episode(
     Returns:
         Dictionary of trajectories, evidence curves, hypothesis counts, and snapshots.
     """
-    sim = _make_simulator(assets_dir, with_peripheral_sms=use_null_observations)
-    transforms = _make_transforms(with_peripheral_sms=use_null_observations)
+    sim = _make_simulator(assets_dir, with_peripheral_sms=use_absent_attended_percepts)
+    transforms = _make_transforms(with_peripheral_sms=use_absent_attended_percepts)
     telemetry = DefaultAttentionSystemTelemetry()
-    if use_null_observations:
+    if use_absent_attended_percepts:
         attention: AttentionSystem = DefaultAttentionSystem(
             voxel_size=voxel_size,
-            null_observation_policy=TopDownNullObservationPolicy(),
+            absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
             telemetry=telemetry,
         )
     else:
@@ -735,7 +737,7 @@ def _run_eval_episode(
         use_goal_driven_actions=True,
         min_post_goal_success_steps=3,
         trained_lm=trained_lm,
-        with_peripheral_sms=use_null_observations,
+        with_peripheral_sms=use_absent_attended_percepts,
     )
     monty.set_experiment_mode(ExperimentMode.EVAL)
     lm = monty.learning_modules[0]
@@ -789,7 +791,7 @@ def _run_eval_episode(
             pre_last_loc = None
             had_td_voxel = False
             if (
-                use_null_observations
+                use_absent_attended_percepts
                 and not monty.is_motor_only_step
                 and isinstance(attention, DefaultAttentionSystem)
                 and not attention._grid.top_down_voxels().empty
@@ -829,7 +831,7 @@ def _run_eval_episode(
                 if lm.buffer.get_last_obs_processed():
                     step_idx = matching_steps
                     matching_steps += 1
-                    is_null = att_sm is not None and att_sm.is_null()
+                    is_null = att_sm is not None and att_sm.is_absent_attended_percept()
                     if is_null:
                         null_step_indices.append(step_idx)
                     if monty._goals:
@@ -952,8 +954,8 @@ def _run_eval_episode(
         "mlh": lm.current_mlh["graph_id"],
         "possible_matches": list(lm.get_possible_matches()),
         "recognized_at_step": recognized_at_step,
-        "attention_events": telemetry.state_dict()["null_observations"]
-        if use_null_observations
+        "attention_events": telemetry.state_dict()["absent_attended_percepts"]
+        if use_absent_attended_percepts
         else [],
     }
 
@@ -1406,7 +1408,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/null_observation_demo/output"),
+        default=Path("tools/absent_attended_percept_demo/output"),
         help="Directory for generated meshes and figures.",
     )
     args = parser.parse_args()
@@ -1423,7 +1425,7 @@ def main() -> None:
 
     print("Running evaluation on 'cup' WITHOUT null observations (baseline)...")
     baseline = _run_eval_episode(
-        assets_dir, trained_lm, use_null_observations=False
+        assets_dir, trained_lm, use_absent_attended_percepts=False
     )
     print(
         f"  Baseline: terminal={baseline['terminal_state']}, mlh={baseline['mlh']}, "
@@ -1432,7 +1434,7 @@ def main() -> None:
 
     print("Running evaluation on 'cup' WITH top-down null observations...")
     null_obs = _run_eval_episode(
-        assets_dir, trained_lm, use_null_observations=True
+        assets_dir, trained_lm, use_absent_attended_percepts=True
     )
     print(
         f"  Null obs: terminal={null_obs['terminal_state']}, mlh={null_obs['mlh']}, "

@@ -35,4 +35,4 @@ experiment:
             patch:
               hsv: ${np.array:[0.1, 0.2, 0.12]}
     logging:
-      run_name: eval_subgraph_objects_dist_agent_no_null_obs
+      run_name: eval_subgraph_objects_dist_agent_no_absent_attended_percept

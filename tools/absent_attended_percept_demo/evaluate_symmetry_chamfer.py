@@ -32,15 +32,15 @@ hides.
 Two input modes are supported:
   1. **Run an experiment directly** (with optional control comparison)::
 
-       .venv/bin/python tools/null_observation_demo/evaluate_symmetry_chamfer.py \
+       .venv/bin/python tools/absent_attended_percept_demo/evaluate_symmetry_chamfer.py \
            --experiment base_config_10distinctobj_surf_agent \
            --compare-control --num-workers 8 \
-           --output-csv tools/null_observation_demo/output/symmetry_chamfer_b10s.csv
+           --output-csv tools/absent_attended_percept_demo/output/symmetry_chamfer_b10s.csv
 
   2. **Evaluate saved detailed logs** (``detailed_run_stats.json`` or a
      ``detailed_run_stats/`` directory) paired with a ``model.pt``::
 
-       .venv/bin/python tools/null_observation_demo/evaluate_symmetry_chamfer.py \
+       .venv/bin/python tools/absent_attended_percept_demo/evaluate_symmetry_chamfer.py \
            --detailed-logs /path/to/detailed_run_stats.json \
            --model-path /path/to/pretrained/model.pt
 """
@@ -564,7 +564,7 @@ def evaluate_from_experiment(
     Args:
         experiment_name: Hydra experiment config name (e.g.
             ``"base_config_10distinctobj_surf_agent"``).
-        compare_control: Also run ``no_null_obs/<experiment_name>`` for comparison.
+        compare_control: Also run ``no_absent_attended_percept/<experiment_name>`` for comparison.
         episodes_spec: Optional episode slice/spec passed to
             ``filter_episode_configs`` (e.g. ``"0:20"``, ``"all"``).
         num_workers: Number of parallel spawn worker processes.
@@ -574,9 +574,9 @@ def evaluate_from_experiment(
     Returns:
         DataFrame with per-episode Chamfer and geodesic symmetry metrics.
     """
-    conditions = [("null_obs", experiment_name)]
+    conditions = [("absent_attended_percept", experiment_name)]
     if compare_control:
-        conditions.insert(0, ("control", f"no_null_obs/{experiment_name}"))
+        conditions.insert(0, ("control", f"no_absent_attended_percept/{experiment_name}"))
 
     tasks: list[tuple[str, int, dict]] = []
     for cond_label, exp_name in conditions:
@@ -755,7 +755,7 @@ def main() -> None:
     parser.add_argument(
         "--compare-control",
         action="store_true",
-        help="With --experiment, also evaluate no_null_obs/<experiment>.",
+        help="With --experiment, also evaluate no_absent_attended_percept/<experiment>.",
     )
     parser.add_argument(
         "--episodes",

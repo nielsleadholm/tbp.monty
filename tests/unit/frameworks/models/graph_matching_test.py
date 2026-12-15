@@ -16,7 +16,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
-from tbp.monty.cmp import AttentionRegion, Goal, NullMessage
+from tbp.monty.cmp import AbsentAttendedPercept, AttentionRegion, Goal
 from tbp.monty.frameworks.agents import AgentID
 from tbp.monty.frameworks.models.graph_matching import (
     GraphLM,
@@ -220,8 +220,10 @@ class GraphMemoryUpdateMemoryTest(unittest.TestCase):
         gm._extend_graph.assert_not_called()
 
 
-class MontyForGraphMatchingNullStepTest(unittest.TestCase):
-    def test_step_learning_modules_records_lm_processed_and_null_target(self) -> None:
+class MontyForGraphMatchingAbsentAttendedPerceptStepTest(unittest.TestCase):
+    def test_step_learning_modules_records_lm_processed_and_absent_target(
+        self,
+    ) -> None:
         sm = MagicMock()
         sm.sensor_module_id = "patch"
         lm = MagicMock()
@@ -237,13 +239,15 @@ class MontyForGraphMatchingNullStepTest(unittest.TestCase):
             lm_to_lm_matrix=None,
             lm_to_lm_vote_matrix=None,
         )
-        null_msg = NullMessage(location=np.array([0.1, 0.2, 0.3]), sender_id="patch")
-        monty._attended_percepts = [null_msg]
+        absent_percept = AbsentAttendedPercept(
+            location=np.array([0.1, 0.2, 0.3]), sender_id="patch"
+        )
+        monty._attended_percepts = [absent_percept]
         monty.learning_module_outputs = []
 
         monty._step_learning_modules(MagicMock())
 
         lm.matching_step.assert_called_once()
         lm.add_lm_processing_to_buffer_stats.assert_called_once_with(lm_processed=True)
-        self.assertEqual(lm.stepwise_target_object, "null_observation")
-        self.assertEqual(lm.stepwise_targets_list, ["null_observation"])
+        self.assertEqual(lm.stepwise_target_object, "absent_attended_percept")
+        self.assertEqual(lm.stepwise_targets_list, ["absent_attended_percept"])

@@ -17,7 +17,7 @@ import numpy as np
 import quaternion as qt
 from skimage.color import rgb2hsv
 
-from tbp.monty.attention.null_observation import DepthObservation
+from tbp.monty.attention.absent_attended_percept import DepthObservation
 from tbp.monty.cmp import Message
 from tbp.monty.context import RuntimeContext
 from tbp.monty.frameworks.models.abstract_monty_classes import (
@@ -757,7 +757,7 @@ class DepthAttentionSM(SensorModule):
 
     1. Whether any surface is visible within the top-down attention region.
     2. Whether a foreground surface occludes the attention region, preventing a
-       false null-observation declaration.
+       false absent-attended-percept declaration.
     """
 
     def __init__(

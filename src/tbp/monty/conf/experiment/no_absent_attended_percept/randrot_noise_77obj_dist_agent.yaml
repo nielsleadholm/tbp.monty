@@ -28,4 +28,4 @@ experiment:
         learning_module_0:
           sample_offspring_on_goal: true
     logging:
-      run_name: randrot_noise_77obj_dist_agent_no_null_obs
+      run_name: randrot_noise_77obj_dist_agent_no_absent_attended_percept

@@ -13,16 +13,19 @@ from unittest.mock import MagicMock, sentinel
 
 import numpy as np
 
-from tbp.monty.attention.attention_system import DefaultAttentionSystem
-from tbp.monty.attention.null_observation import (
+from tbp.monty.attention.absent_attended_percept import (
     DepthObservation,
-    TopDownNullObservationPolicy,
+    TopDownAbsentAttendedPerceptPolicy,
 )
-from tbp.monty.cmp import AttentionRegion, Message, NullMessage
+from tbp.monty.attention.attention_system import DefaultAttentionSystem
+from tbp.monty.cmp import AbsentAttendedPercept, AttentionRegion, Message
 from tbp.monty.frameworks.agents import AgentID
 from tbp.monty.frameworks.models.monty_base import MontyBase
 from tbp.monty.geometry import SurfacePoseVectors
-from tbp.monty.runtime import is_location_only_step, is_null_observation_step
+from tbp.monty.runtime import (
+    is_absent_attended_percept_step,
+    is_location_only_step,
+)
 
 
 class MontyBasePrivateTest(unittest.TestCase):
@@ -112,12 +115,16 @@ class MontyBasePrivateTest(unittest.TestCase):
             sender_type="SM",
             process_features_in_lm=False,
         )
-        null_sm1 = NullMessage(location=np.array([0.1, 0.2, 0.3]), sender_id="sm1")
-        null_sm2 = NullMessage(location=np.array([0.1, 0.2, 0.3]), sender_id="sm2")
+        absent_sm1 = AbsentAttendedPercept(
+            location=np.array([0.1, 0.2, 0.3]), sender_id="sm1"
+        )
+        absent_sm2 = AbsentAttendedPercept(
+            location=np.array([0.1, 0.2, 0.3]), sender_id="sm2"
+        )
 
         self.sm1.step.return_value = raw_sm1
         self.sm2.step.return_value = raw_sm2
-        self.attention_system.attend.return_value = [null_sm1, null_sm2]
+        self.attention_system.attend.return_value = [absent_sm1, absent_sm2]
         self.monty_base.motor_system.motor_only_step = False
         self.monty_base.sm_to_lm_matrix = [[0], [1], []]
 
@@ -130,9 +137,9 @@ class MontyBasePrivateTest(unittest.TestCase):
         )
         # Raw SM outputs are preserved for the motor system.
         self.assertEqual(self.monty_base.sensor_module_outputs, [raw_sm1, raw_sm2])
-        # LM inputs come from _attended_percepts (the NullMessages).
-        self.assertEqual(self.monty_base._collect_inputs_to_lm(0), [null_sm1])
-        self.assertEqual(self.monty_base._collect_inputs_to_lm(1), [null_sm2])
+        # LM inputs come from _attended_percepts (the AbsentAttendedPercepts).
+        self.assertEqual(self.monty_base._collect_inputs_to_lm(0), [absent_sm1])
+        self.assertEqual(self.monty_base._collect_inputs_to_lm(1), [absent_sm2])
 
         # Motor system still receives the raw first SM output.
         self.monty_base._step_motor_system(MagicMock(), obs, prop)
@@ -155,10 +162,10 @@ class MontyBasePrivateTest(unittest.TestCase):
             self.monty_base._attended_percepts, [sentinel.raw_sm1, sentinel.raw_sm2]
         )
 
-    def test_combine_inputs_drops_lm_to_lm_inputs_on_null_observation_step(
+    def test_combine_inputs_drops_lm_to_lm_inputs_on_absent_attended_percept_step(
         self,
     ) -> None:
-        null_sm = NullMessage(location=np.zeros(3), sender_id="sm1")
+        absent_sm = AbsentAttendedPercept(location=np.zeros(3), sender_id="sm1")
         lm_msg = Message(
             location=None,
             morphological_features={
@@ -172,15 +179,15 @@ class MontyBasePrivateTest(unittest.TestCase):
             sender_type="LM",
             process_features_in_lm=True,
         )
-        combined = self.monty_base._combine_inputs([null_sm], [lm_msg])
-        self.assertEqual(combined, [null_sm])
+        combined = self.monty_base._combine_inputs([absent_sm], [lm_msg])
+        self.assertEqual(combined, [absent_sm])
 
-    def test_peripheral_sm_hit_suppresses_null_without_sending_features_to_lm0(
+    def test_peripheral_sm_hit_suppresses_absent_without_sending_features_to_lm0(
         self,
     ) -> None:
         attention = DefaultAttentionSystem(
             voxel_size=0.005,
-            null_observation_policy=TopDownNullObservationPolicy(),
+            absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
         )
         goal_loc = np.array([[0.012, 0.022, 0.032]])
         attention.step(
@@ -232,14 +239,14 @@ class MontyBasePrivateTest(unittest.TestCase):
 
         lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
         self.assertEqual(len(lm0_inputs), 1)
-        self.assertFalse(is_null_observation_step(lm0_inputs))
+        self.assertFalse(is_absent_attended_percept_step(lm0_inputs))
         self.assertTrue(is_location_only_step(lm0_inputs))
         self.assertTrue(attention._grid.top_down_voxels().empty)
 
     def test_occluded_top_down_goal_passes_foreground_percept_to_lm(self) -> None:
         attention = DefaultAttentionSystem(
             voxel_size=0.005,
-            null_observation_policy=TopDownNullObservationPolicy(),
+            absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
         )
         goal_loc = np.array([[0.0125, 0.0225, 0.0525]])
         attention.step(
@@ -282,14 +289,14 @@ class MontyBasePrivateTest(unittest.TestCase):
 
         lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
         self.assertEqual(len(lm0_inputs), 1)
-        self.assertFalse(is_null_observation_step(lm0_inputs))
+        self.assertFalse(is_absent_attended_percept_step(lm0_inputs))
         self.assertEqual(lm0_inputs[0], fg_percept)
         self.assertTrue(attention._grid.top_down_voxels().empty)
 
     def test_depth_attention_sm_hit_and_occlusion_and_miss(self) -> None:
         attention = DefaultAttentionSystem(
             voxel_size=0.005,
-            null_observation_policy=TopDownNullObservationPolicy(),
+            absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
         )
         goal_loc = np.array([[0.0125, 0.0225, 0.0525]])
         sm0_off_obj = Message(
@@ -311,7 +318,7 @@ class MontyBasePrivateTest(unittest.TestCase):
         obs = {"agent_id_0": {"sm1": {}, "sm2": {}}}
         prop = {"agent_id_0": MagicMock()}
 
-        # 1) Hit inside 3x3x3 top-down cube via DepthObservation -> suppresses null
+        # 1) Hit inside 3x3x3 top-down cube via DepthObservation -> suppresses absent
         attention.step(
             [],
             [
@@ -327,10 +334,10 @@ class MontyBasePrivateTest(unittest.TestCase):
         )
         self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
         lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
-        self.assertFalse(is_null_observation_step(lm0_inputs))
+        self.assertFalse(is_absent_attended_percept_step(lm0_inputs))
         self.assertTrue(is_location_only_step(lm0_inputs))
 
-        # 2) Occluder in front of 3x3x3 cube via DepthObservation -> suppresses null
+        # 2) Occluder in front of 3x3x3 cube via DepthObservation -> suppresses absent
         attention.step(
             [],
             [
@@ -346,9 +353,10 @@ class MontyBasePrivateTest(unittest.TestCase):
         )
         self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
         lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
-        self.assertFalse(is_null_observation_step(lm0_inputs))
+        self.assertFalse(is_absent_attended_percept_step(lm0_inputs))
 
-        # 3) Empty receptive field via DepthObservation -> emits NullMessage to LM0
+        # 3) Empty receptive field via DepthObservation -> emits
+        # AbsentAttendedPercept to LM0
         attention.step(
             [],
             [
@@ -364,5 +372,5 @@ class MontyBasePrivateTest(unittest.TestCase):
         )
         self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
         lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
-        self.assertTrue(is_null_observation_step(lm0_inputs))
+        self.assertTrue(is_absent_attended_percept_step(lm0_inputs))
         self.assertIsNone(self.monty_base._attended_percepts[1])

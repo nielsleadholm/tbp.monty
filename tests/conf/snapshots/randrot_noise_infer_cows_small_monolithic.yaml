@@ -188,8 +188,8 @@ experiment:
       lm_to_lm_vote_matrix: null
       attention_system:
         _target_: tbp.monty.attention.attention_system.DefaultAttentionSystem
-        null_observation_policy:
-          _target_: tbp.monty.attention.null_observation.TopDownNullObservationPolicy
+        absent_attended_percept_policy:
+          _target_: tbp.monty.attention.absent_attended_percept.TopDownAbsentAttendedPerceptPolicy
         telemetry:
           _target_: tbp.monty.attention.telemetry.DefaultAttentionSystemTelemetry
     environment:

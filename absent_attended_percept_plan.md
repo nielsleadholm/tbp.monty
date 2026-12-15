@@ -1,6 +1,6 @@
-# Plan: Null Observations from Top-Down Attention
+# Plan: Absent Attended Percepts from Top-Down Attention
 
-Status: **reviewed draft — open questions resolved (§8); no implementation started.**
+Status: **reviewed draft — open questions resolved (§8); renamed from `NullMessage` / null observations to `AbsentAttendedPercept`.**
 
 Related future-work items:
 - `docs/future-work/learning-module-improvements/use-off-object-observations.md`
@@ -21,29 +21,31 @@ LMs only displace their hypotheses (`_displace_hypotheses`), and the motor syste
 the jump.
 
 This plan makes the expectation explicit (a **top-down** attention voxel) and turns a
-missed expectation into a **null observation** that every LM processes as a matching
-step. Hypotheses that predicted a surface at the attended location are punished;
+missed expectation into an **absent attended percept** (`AbsentAttendedPercept`, which is
+a `Percept` because it is a `Message` containing a location) that every LM processes as a
+matching step. Hypotheses that predicted a surface at the attended location are punished;
 hypotheses that predicted nothing there are left untouched (evidence "clamped").
 
 The motivating case is `i` vs `ı`: after observing the stem, the GSG proposes testing
 the dot location. On `ı` the sensor sees empty space (or something far away). With
 plain off-object matching both hypotheses would be punished equally, because the sensed
-location is far from both models. With a null observation located at the *attended*
+location is far from both models. With an `AbsentAttendedPercept` located at the *attended*
 voxel, only `i` predicts a surface there, so only `i` is punished.
 
 Design principles taken from the request:
 1. LM-proposed attention voxels carry a `top_down` tag.
 2. Sensory input is filtered by the attention grid (like goals).
 3. If no feature-carrying percept lands in any top-down voxel, the attention system
-   emits a `NullMessage` located at the centre of the highest-weight top-down voxel,
-   regardless of whether percepts landed in bottom-up voxels.
-4. The null message goes to all LMs, which are stepped (no gating by `on_object`).
-5. Null matching: no model node within `max_match_distance` of a hypothesis → no
-   evidence change (clamped); a node within `max_match_distance` → the hypothesis is
-   **removed** from the hypothesis space on that step (decision §8 Q4; this supersedes the
-   original "−5 evidence and let burst sampling delete it next step").
-6. No null message is ever generated when there are no top-down voxels; existing
-   behaviour is preserved there.
+   emits an `AbsentAttendedPercept` located at the centre of the highest-weight top-down
+   voxel, regardless of whether percepts landed in bottom-up voxels.
+4. The absent attended percept goes to all LMs, which are stepped (no gating by
+   `on_object`).
+5. Absent-attended-percept matching: no model node within `max_match_distance` of a
+   hypothesis → no evidence change (clamped); a node within `max_match_distance` → the
+   hypothesis is **removed** from the hypothesis space on that step (decision §8 Q4; this
+   supersedes the original "−5 evidence and let burst sampling delete it next step").
+6. No `AbsentAttendedPercept` is ever generated when there are no top-down voxels;
+   existing behaviour is preserved there.
 
 ---
 
@@ -110,16 +112,16 @@ This is where the `top_down` tag is introduced.
 - The motor system receives the *raw* first SM percept (`monty_base.py` L325) and `JumpToGoal._maybe_undo`
   undoes the jump when `not percept.get_on_object()` (`motor_policies.py` L721-737).
 
-Because LMs are stepped before the motor system within a step, the null observation can be
-processed in the same step in which the jump is undone — satisfying point (c) of the request
-without touching the undo logic.
+Because LMs are stepped before the motor system within a step, the absent attended
+percept can be processed in the same step in which the jump is undone — satisfying point
+(c) of the request without touching the undo logic.
 
 ### 2.4 Evidence update today
 
 `DefaultHypothesesDisplacer._calculate_evidence_for_new_locations` returns -1 for hypotheses with
-no node inside `max_match_distance` (`hypotheses_displacer.py` L331-338). The null path must *not*
-reuse this: for a null observation, "no node nearby" is the clamped case (0 change), and "node
-nearby" is the punished case.
+no node inside `max_match_distance` (`hypotheses_displacer.py` L331-338). The
+absent-attended-percept path must *not* reuse this: for an absent attended percept, "no node
+nearby" is the clamped case (0 change), and "node nearby" is the punished case.
 
 ### 2.5 Grid representation
 
@@ -141,17 +143,17 @@ aggregate_sensory_inputs
         │  if grid has positive top-down voxels:
         │     hit = any feature-carrying percept whose voxel is a top-down voxel
         │     consume those top-down voxels (clear tag)
-        │     if not hit: replace every SM percept with NullMessage(center of max-weight
-        │                 top-down voxel, sender_id = that SM's id)
+        │     if not hit: replace every SM percept with AbsentAttendedPercept(center of
+        │                 max-weight top-down voxel, sender_id = that SM's id)
         │  else:
         │     apply PerceptFilter (bottom-up): percepts outside positive voxels become
         │     location-only (process_features_in_lm = False)
 _step_learning_modules
-  └─ **EvidenceGraphLM._null_observation_step** when inputs are NullMessages
-        displace hypotheses to the null location, remove hypotheses that predict a
+  └─ **EvidenceGraphLM._absent_attended_percept_step** when inputs are AbsentAttendedPercepts
+        displace hypotheses to the attended location, remove hypotheses that predict a
         surface there (burst-sampling updater), append to buffer (no features,
         on_object=False), update MLH/possible matches, step GSG, lm_processed = True
-_vote                    (skipped for LMs whose last step was a null step — see §4.6)
+_vote                    (skipped for LMs whose last step was an absent-attended-percept step — see §4.6)
 _pass_goals              (unchanged; LM regions now tagged top_down)
 _step_motor_system       (unchanged; still sees the raw percept → JumpToGoal undoes)
 ```
@@ -177,14 +179,16 @@ class AttentionRegion:
 - `concat` concatenates `top_down` too.
 - `empty()` returns an empty bool array.
 
-**`NullMessage(Message)`** — a CMP message that says "nothing is here":
+**`AbsentAttendedPercept(Message)`** — a CMP percept (`Message` containing a location)
+that says "no surface is here":
 
 ```python
-class NullMessage(Message):
-    """Observation of *no surface* at an expected (attended) location.
+class AbsentAttendedPercept(Message):
+    """Percept representing the absence of a surface at an attended location.
 
-    Emitted by the attention system when a top-down expectation was not met. Carries a
-    location but no morphological or non-morphological features.
+    This is a percept (a Message containing a 3D location) emitted by the
+    attention system when a top-down expectation was not met. Carries the
+    attended location but no morphological or non-morphological features.
     """
     def __init__(self, location, sender_id, confidence=1.0, info=None):
         self.info = info or {}      # e.g. {"voxel": (x, y, z), "weight": w, "source": "attention"}
@@ -200,32 +204,32 @@ class NullMessage(Message):
         )
         self._semantic_id = 0        # `_set_stepwise_targets` reads this
 
-    def is_null(self) -> bool: return True
+    def is_absent_attended_percept(self) -> bool: return True
     def get_on_object(self) -> bool: return False
     def _check_all_attributes(self): # location shape (3,), confidence in [0,1], sender_id str
 ```
 
-and `Message.is_null()` returns `False`. Rationale for the chosen flags:
+and `Message.is_absent_attended_percept()` returns `False`. Rationale for the chosen flags:
 
 - `pass_message=True` so `_combine_inputs` lets it through.
 - `process_features_in_lm=True` so `is_location_only_step` is `False` and
   `_step_learning_modules` records `lm_processed=True` without special-casing; the LM detects
-  the null step explicitly via `is_null_observation_step` (below) *before* looking at features.
+  the step explicitly via `is_absent_attended_percept_step` (below) *before* looking at features.
 - `sender_type="SM"` and `sender_id=<replaced SM id>` so `is_from_sm()`, `location_mean`,
   `_add_displacements`, the buffer's channel bookkeeping and `sm_to_lm_matrix` routing keep working
-  and the null rule can be evaluated against the correct input-channel graph.
+  and the absent-attended-percept rule can be evaluated against the correct input-channel graph.
 - `morphological_features={}` (not `None`) so the few places that iterate the dict without
   checking (`buffer.append`, `_select_features_to_use`, `__repr__`) do not need guards; the
-  explicit null path never calls the feature-matching code anyway.
+  explicit absent-attended-percept path never calls the feature-matching code anyway.
 
 `runtime.py` gains:
 
 ```python
-def is_null_observation_step(percepts: Sequence[Message]) -> bool:
-    """True if any SM percept is a NullMessage."""
+def is_absent_attended_percept_step(percepts: Sequence[Message]) -> bool:
+    """True if any SM percept is an AbsentAttendedPercept."""
 ```
 
-Also register a `BufferEncoder` for `NullMessage` (the buffer stores `input_percepts`).
+Also register a `BufferEncoder` for `AbsentAttendedPercept` (the buffer stores `input_percepts`).
 
 ### 4.2 `tbp.monty.attention.voxel_grid`
 
@@ -278,8 +282,8 @@ attention system are byte-for-byte unaffected.
     feature-carrying SM percept whose location is not inside a positively-weighted voxel is
     downgraded to location-only (`process_features_in_lm=False`). Percepts without a location or
     already location-only are untouched. Same "all inhibited" escape hatch as `HardGoalFilter`.
-- `NullObservationPolicy` (new `attention/null_observation.py`), with a
-  `TopDownNullObservationPolicy` implementation:
+- `AbsentAttendedPerceptPolicy` (new `attention/absent_attended_percept.py`), with a
+  `TopDownAbsentAttendedPerceptPolicy` implementation:
 
 ```python
 def __call__(self, grid: VoxelGrid, percepts: Sequence[Message]) -> list[Message] | None:
@@ -292,27 +296,28 @@ def __call__(self, grid: VoxelGrid, percepts: Sequence[Message]) -> list[Message
     if hit: return None
     target = td["weight"].idxmax()                     # highest-weight top-down voxel
     center = grid.voxel_centers([target])[0]
-    return [NullMessage(center, sender_id=p.sender_id, info=...) for p in percepts if p.is_from_sm()]
+    return [AbsentAttendedPercept(center, sender_id=p.sender_id, info=...) for p in percepts if p.is_from_sm()]
 ```
 
 `DefaultAttentionSystem.attend(percepts)`:
 
 ```python
-nulls = self._null_policy(self._grid, percepts)
-if nulls is not None:
-    return nulls
+absent_percepts = self._absent_attended_percept_policy(self._grid, percepts)
+if absent_percepts is not None:
+    return absent_percepts
 return self._percept_filter(self._grid, percepts)
 ```
 
-Telemetry: `AttentionSystemTelemetry` gains `null_observation(step_info)` and
-`percept_filtering(filtered_sender_ids)` so the detailed loggers can show when/where nulls fired
-(needed for the visualisations in §6).
+Telemetry: `AttentionSystemTelemetry` gains `absent_attended_percept(step_info)` and
+`percept_filtering(filtered_sender_ids)` so the detailed loggers can show when/where absent
+attended percepts fired (needed for the visualisations in §6).
 
 Notes:
 - `attend` must *not* be called on motor-only steps (the percepts carry `pass_message=False`
   and the surface agent may take several such steps between a jump and its next LM step).
 - Only voxels with `weight > 0` count as expectations. A goal that landed in an inhibited voxel
-  was filtered out by `HardGoalFilter` and never executed, so it must not produce a null.
+  was filtered out by `HardGoalFilter` and never executed, so it must not produce an
+  `AbsentAttendedPercept`.
 - Hit detection is exact voxel membership (§8 Q3). With `voxel_size=0.005` this is strict relative
   to jump landing error and centre-pixel location noise; the integration test (§6.3) should report
   the hit/miss ratio on successful jumps so we can revisit (e.g. one-voxel dilation) if on-object
@@ -331,25 +336,29 @@ Notes:
   when not a motor-only step (otherwise `= outputs`).
 - `_collect_inputs_to_lm` reads from `self._attended_percepts`.
 - `_step_motor_system` continues to pass `self.sensor_module_outputs[0]` so `JumpToGoal` still
-  sees `on_object=False` and undoes the jump after the LMs have processed the null.
+  sees `on_object=False` and undoes the jump after the LMs have processed the absent attended
+  percept.
 
 `MontyForGraphMatching._step_learning_modules`:
 
-- `lm_processed = not is_location_only_step(inputs)` already yields `True` for null steps given
-  the `NullMessage` flags; add an explicit `or is_null_observation_step(inputs)` for clarity.
-- `_set_stepwise_targets`: a `NullMessage` has `_semantic_id = 0`, which maps to the existing
-  `"no_label"` fallback; optionally log `"null_observation"` instead so it is visible in stats.
-- `_combine_inputs`: when the SM inputs are null, drop LM-to-LM inputs for that step (a higher-level
-  LM should treat the step as a null step, not mix a null SM channel with a real LM channel).
+- `lm_processed = not is_location_only_step(inputs)` already yields `True` for
+  absent-attended-percept steps given the `AbsentAttendedPercept` flags; add an explicit
+  `or is_absent_attended_percept_step(inputs)` for clarity.
+- `_set_stepwise_targets`: an `AbsentAttendedPercept` has `_semantic_id = 0`, which maps to the
+  existing `"no_label"` fallback; log `"absent_attended_percept"` instead so it is visible in
+  stats.
+- `_combine_inputs`: when the SM inputs are absent attended percepts, drop LM-to-LM inputs for
+  that step (a higher-level LM should treat the step as an absent-attended-percept step, not mix
+  an absent SM channel with a real LM channel).
 
 `GraphLM.propose_region`: `AttentionRegion.uniform(locations, MAX_WEIGHT, top_down=True)`.
 
-### 4.5 `EvidenceGraphLM` null step
+### 4.5 `EvidenceGraphLM` absent-attended-percept step
 
 ```python
 def matching_step(self, ctx, percepts):
-    if is_null_observation_step(percepts):
-        self._null_observation_step(ctx, percepts)
+    if is_absent_attended_percept_step(percepts):
+        self._absent_attended_percept_step(ctx, percepts)
         return
     if is_location_only_step(percepts):
         self._displace_hypotheses(percepts)
@@ -357,7 +366,7 @@ def matching_step(self, ctx, percepts):
     ...
 ```
 
-`_null_observation_step`:
+`_absent_attended_percept_step`:
 
 1. `first_movement_detected = self._agent_moved_since_reset()`. If the buffer is empty (no prior
    observation) there are no hypotheses to update; still append to the buffer and stats and return.
@@ -366,25 +375,26 @@ def matching_step(self, ctx, percepts):
    location, `on_object=False`, and no feature rows (the existing NaN padding in
    `_add_attr_to_feature_buffer`/`get_all_features_on_object` keeps indices aligned). Because the
    step is `on_object=False`, `get_all_locations_on_object`/`get_infos_for_graph_update` exclude it,
-   so **null observations are never learned into a graph** (gotcha #2 of the future-work doc).
+   so **absent attended percepts are never learned into a graph** (gotcha #2 of the future-work doc).
 3. For each `graph_id` (same threading pattern as `_update_possible_matches`, but *without* entering
    the updater's context manager so burst-sampling steps are not consumed):
    - `displaced = hypotheses_updater.displace_hypotheses(hyps, displacement, graph_id)`
-   - `updated, telemetry = hypotheses_updater.process_null_observation(displaced, graph_id, input_channel=null.sender_id)`
+   - `updated, telemetry = hypotheses_updater.process_absent_attended_percept(displaced, graph_id, input_channel=absent_percept.sender_id)`
 4. `possible_matches = _threshold_possible_matches()`, `previous_mlh/current_mlh` update,
    `no_match` terminal state if empty — same as the regular path.
 5. `gsg.step(ctx, percepts)` — needed so `goal_state_achieved`/`matching_step_when_output_goal_set`
    bookkeeping advances. `_check_input_matches_sensory_prediction` only compares locations so it works
-   with a `NullMessage`. The evidence GSG will not propose a new goal here because
+   with an `AbsentAttendedPercept`. The evidence GSG will not propose a new goal here because
    `min_post_goal_success_steps` has not elapsed.
 6. `collect_stats_to_save()` + `buffer.update_stats(...)`; additionally append
-   `null_observation_steps: True` (and `False` on regular steps) to `buffer.stats` for analysis.
+   `absent_attended_percept_steps: True` (and `False` on regular steps) to `buffer.stats` for
+   analysis.
 7. Prediction-error telemetry: set `mlh_prediction_error = 1.0` if the (pre-update) MLH was removed,
    `0.0` if it was clamped, so `_append_mlh_prediction_error_to_stats` keeps working.
-8. Voting: record that this LM's last step was a null step; `send_out_vote` returns `None` for it
-   (§8 Q5).
+8. Voting: record that this LM's last step was an absent-attended-percept step; `send_out_vote`
+   returns `None` for it (§8 Q5).
 
-`buffer.last_location` is advanced to the null location by `append`, so the next step (after the
+`buffer.last_location` is advanced to the attended location by `append`, so the next step (after the
 jump is undone) computes its displacement from the attended location — path integration stays
 consistent.
 
@@ -393,10 +403,10 @@ consistent.
 Protocol addition (`hypotheses_updater.py`):
 
 ```python
-def process_null_observation(
+def process_absent_attended_percept(
     self, hypotheses: Hypotheses, graph_id: str, input_channel: str
 ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
-    """Apply the null-observation rule to already-displaced hypotheses.
+    """Apply the absent-attended-percept rule to already-displaced hypotheses.
 
     Hypotheses with a stored node of `input_channel` within max_match_distance of their
     location predicted a surface that was not observed and are removed. All other
@@ -418,14 +428,15 @@ Euclidean nearest-node distance is used deliberately (no pose vectors are availa
 `custom_distances`). Note this reuses the same `max_match_distance` radius that regular matching
 uses to decide whether a hypothesis is "on the model".
 
-**`BurstSamplingHypothesesUpdater.process_null_observation`** (the only updater that implements
-the rule — §8 Q7):
+**`BurstSamplingHypothesesUpdater.process_absent_attended_percept`** (the only updater that
+implements the rule — §8 Q7):
 
 1. Run the slope-based deletion selection exactly as `update_evidence` does
    (`_sample_count` with no burst, `_sample_existing_hypotheses`), so hypotheses that were already
    below `deletion_trigger_slope` are dropped as they would be on any step.
 2. **No new hypotheses are sampled** (there are no features to initialise from, and bursts are not
-   consumed because the LM does not enter the updater's context manager on null steps).
+   consumed because the LM does not enter the updater's context manager on absent-attended-percept
+   steps).
 3. `mask = predicts_surface(retained, graph_id, input_channel)`; remove those hypotheses from the
    `Hypotheses` arrays and from the tracker (`tracker.remove_hyp`) — **forced removal regardless of
    slope or age** (§8 Q4).
@@ -434,27 +445,28 @@ the rule — §8 Q7):
    OOMM doc's "a hypothesis that stays out of the model too long is eventually deleted by its slope".
    It is a one-step effect per jump, so negligible in practice, but it is the one place where "clamped"
    is not perfectly neutral — flagging it so it is a conscious choice.
-5. Telemetry: `removed_ids` includes both slope-removed and null-removed ids (with a separate
-   `null_removed_ids` field), `mlh_prediction_error` as in §4.5.
+5. Telemetry: `removed_ids` includes both slope-removed and absent-attended-percept-removed ids
+   (with a separate `absent_attended_percept_removed_ids` field), `mlh_prediction_error` as in §4.5.
 
 Consequences worth noting:
 - If *every* hypothesis of a graph predicted a surface, that graph's hypothesis space becomes empty;
   `evidence_for_each_graph` then excludes it and it drops out of `possible_matches`. The next burst
   (triggered by `max_slope <= burst_trigger_slope`) can re-sample it if later observations support it,
   so this is recoverable — the usual burst-sampling semantics.
-- No new LM hyper-parameter is introduced (the earlier `null_observation_penalty` idea is dropped).
+- Penalty parameter: `absent_attended_percept_penalty`.
 
-**`DefaultHypothesesUpdater.process_null_observation`**: not supported. It logs a warning once per
-episode and returns the (displaced) hypotheses unchanged, so an experiment that combines the null
-attention policy with the default updater degrades to "displace only" rather than crashing
-mid-benchmark. The LM also logs at construction when it receives a non-burst updater, pointing at
-this limitation. (Alternative, if preferred during review: raise a clear error at the first null.)
+**`DefaultHypothesesUpdater.process_absent_attended_percept`**: not supported. It logs a warning
+once per episode and returns the (displaced) hypotheses unchanged, so an experiment that combines the
+absent-attended-percept attention policy with the default updater degrades to "displace only" rather
+than crashing mid-benchmark. The LM also logs at construction when it receives a non-burst updater,
+pointing at this limitation. (Alternative, if preferred during review: raise a clear error at the
+first absent attended percept.)
 
 ### 4.7 Motor system
 
 No changes required for the distant agent: `JumpToGoal._maybe_undo` runs after the LM step and
-still receives the raw percept. The jump is undone on the same step the null was processed, so
-Monty moves back onto the object next step as today (point (c)).
+still receives the raw percept. The jump is undone on the same step the absent attended percept was
+processed, so Monty moves back onto the object next step as today (point (c)).
 
 Surface agent: `SurfacePolicy` inserts motor-only steps after a jump (touch/orient). `attend` is
 skipped on those, and the top-down voxel persists (weight 1.0 → 0.9 → …) until the first non-motor-only
@@ -462,26 +474,27 @@ step. Verified in a test but otherwise treated as secondary for v1.
 
 ### 4.8 Logging / telemetry
 
-- Attention telemetry: per step, `null_observation` events (`voxel`, `center`, `weight`, `hit`) and
-  `percept_filtering` (sender ids downgraded).
-- Buffer stats: `null_observation_steps` list; `lm_processed_steps` is `True` on null steps, so
-  `matching_steps` increments and the detailed loggers see a normal matching step.
+- Attention telemetry: per step, `absent_attended_percept` events (`voxel`, `center`, `weight`,
+  `hit`) and `percept_filtering` (sender ids downgraded).
+- Buffer stats: `absent_attended_percept_steps` list; `lm_processed_steps` is `True` on
+  absent-attended-percept steps, so `matching_steps` increments and the detailed loggers see a
+  normal matching step.
 - Sanity check `logging_utils.py` / `graph_matching_loggers.py` consumers that pair
   `buffer.locations` with per-channel features — they already handle NaN-padded channels for
   off-object/hierarchical cases, but this adds a new way for `features[channel]` to be shorter than
   `locations` for the *first* SM channel (see `get_current_pose`'s warning path).
-- `send_out_vote` uses `buffer.get_current_pose("first")`, which needs pose vectors. After a null
-  step the last pose vectors are from the previous on-object step. Proposal: an LM whose last step was
-  a null step returns `vote = None` (no new sensed pose to anchor a vote), using the new
-  `null_observation_steps` stat. Alternative in §8.
+- `send_out_vote` uses `buffer.get_current_pose("first")`, which needs pose vectors. After an
+  absent-attended-percept step the last pose vectors are from the previous on-object step. Proposal:
+  an LM whose last step was an absent-attended-percept step returns `vote = None` (no new sensed
+  pose to anchor a vote), using the new `absent_attended_percept_steps` stat. Alternative in §8.
 
 ### 4.9 Configuration
 
-- `conf/monty/attention_system/default.yaml` keeps today's behaviour (`NoopPerceptFilter`, no null
-  policy) so the cows benchmarks are unchanged.
-- New `conf/monty/attention_system/null_observations.yaml` wiring
-  `TopDownNullObservationPolicy` (+ optional `HardPerceptFilter`).
-- LM: no new parameter; the null rule is only active with a `burst_sampling_*` hypotheses-updater
+- `conf/monty/attention_system/default.yaml` keeps today's behaviour (`NoopPerceptFilter`, no
+  absent-attended-percept policy) so the cows benchmarks are unchanged.
+- New `conf/monty/attention_system/absent_attended_percepts.yaml` wiring
+  `TopDownAbsentAttendedPerceptPolicy` (+ optional `HardPerceptFilter`).
+- LM: the absent-attended-percept rule is only active with a `burst_sampling_*` hypotheses-updater
   config.
 - Test configs under `conf/experiment/test/evidence_lm/` (see §6).
 
@@ -498,8 +511,8 @@ Step *t* (on the stem of `ı`):
 Step *t+1* (sensor now looks along the hypothesised normal through *g*):
 1. SM: centre pixel is off object → percept with far-away location, `process_features_in_lm=False`.
 2. `attend`: `V(g)` is a positive top-down voxel; no feature-carrying percept near it → **miss**;
-   tag cleared; LM inputs replaced by `NullMessage(center(V(g)), sender_id="patch")`.
-3. `EvidenceGraphLM._null_observation_step`: displacement = `center(V(g)) − last_location`;
+   tag cleared; LM inputs replaced by `AbsentAttendedPercept(center(V(g)), sender_id="patch")`.
+3. `EvidenceGraphLM._absent_attended_percept_step`: displacement = `center(V(g)) − last_location`;
    hypotheses displaced; `i` hypotheses at the correct pose now sit within `max_match_distance`
    of the dot node → **removed**; `ı` hypotheses have no node near their displaced location →
    unchanged. Buffer appended (`on_object=False`), `lm_processed=True`. MLH is now `ı`.
@@ -511,9 +524,10 @@ Step *t+2*: back on the stem; regular step; displacement is taken from `center(V
 surviving hypotheses re-align with the model and continue to accumulate evidence.
 
 Variant: the ray through *g* hits the stem of `ı` (or a background object) instead of empty space.
-The percept is on-object but outside `V(g)` → still a **miss** → null processed as above; the real
-observation at the far location is not processed this step (see §8 Q1). `JumpToGoal` does *not* undo
-(it only checks `on_object`), so step *t+2* continues from the new location.
+The percept is on-object but outside `V(g)` → still a **miss** → absent attended percept processed
+as above; the real observation at the far location is not processed this step (see §8 Q1).
+`JumpToGoal` does *not* undo (it only checks `on_object`), so step *t+2* continues from the new
+location.
 
 ---
 
@@ -523,37 +537,41 @@ observation at the far location is not processed this step (see §8 Q1). `JumpTo
 
 `tests/unit/cmp_test.py`
 - `AttentionRegion` with/without `top_down`; `concat`/`uniform` propagate it; validation errors.
-- `NullMessage`: flags, `is_null`, `get_on_object() is False`, attribute checks, encoder.
+- `AbsentAttendedPercept`: flags, `is_absent_attended_percept`, `get_on_object() is False`,
+  attribute checks, encoder.
 
 `tests/unit/attention/`
 - `voxel_grid_test.py`: `top_down` column pooling (`any`), `Union` tag semantics, `top_down_voxels`
   ignores non-positive weights, `voxel_centers`, `clear_top_down`, encode round-trip.
 - `percept_filter_test.py`: Noop; Hard — empty grid passes all; outside/negative voxel → location-only;
   location-only percepts untouched; all-inhibited escape.
-- `null_observation_test.py`: no top-down voxels → `None`; hit (same voxel) → `None` and tag
-  consumed; miss → one `NullMessage` per SM percept with the max-weight voxel centre and the SM's
-  `sender_id`; miss despite percept in a bottom-up voxel; motor-only step not evaluated;
+- `absent_attended_percept_test.py`: no top-down voxels → `None`; hit (same voxel) → `None` and tag
+  consumed; miss → one `AbsentAttendedPercept` per SM percept with the max-weight voxel centre and
+  the SM's `sender_id`; miss despite percept in a bottom-up voxel; motor-only step not evaluated;
   hypothesis-style property tests reusing `tests/unit/attention/strategies.py`.
 - `attention_system_test.py`: `attend` end-to-end with `DefaultAttentionSystem`; `Noop.attend` identity.
 
-`tests/unit/runtime_test.py`: `is_null_observation_step`.
+`tests/unit/runtime_test.py`: `is_absent_attended_percept_step`.
 
 `tests/unit/frameworks/models/evidence_matching/`
 - `hypotheses_displacer_test.py`: `predicts_surface` — node within `max_match_distance` → `True`;
   none → `False`; exact-boundary distance; multi-channel graph only consults `input_channel`.
-- `burst_sampling_test.py`: `process_null_observation` removes exactly the predicting hypotheses
-  (regardless of age/slope), keeps survivors' evidence unchanged, does not sample new hypotheses,
-  keeps tracker size in sync (`remove_hyp` + `update`), does not consume burst steps, telemetry
-  `null_removed_ids`; all-hypotheses-removed → empty `Hypotheses` and later burst re-samples.
-- `hypotheses_updater_test.py`: `DefaultHypothesesUpdater.process_null_observation` is a warned no-op.
-- `evidence_lm_test.py`: `_null_observation_step` appends to buffer without features, sets
+- `burst_sampling_test.py`: `process_absent_attended_percept` removes exactly the predicting
+  hypotheses (regardless of age/slope), keeps survivors' evidence unchanged, does not sample new
+  hypotheses, keeps tracker size in sync (`remove_hyp` + `update`), does not consume burst steps,
+  telemetry `absent_attended_percept_removed_ids`; all-hypotheses-removed → empty `Hypotheses` and
+  later burst re-samples.
+- `hypotheses_updater_test.py`: `DefaultHypothesesUpdater.process_absent_attended_percept` is a
+  warned no-op.
+- `evidence_lm_test.py`: `_absent_attended_percept_step` appends to buffer without features, sets
   `on_object=False`, advances `last_location`, updates MLH, keeps `get_all_locations_on_object` free
-  of the null location, GSG stats advance, `send_out_vote` returns `None` after a null step.
+  of the absent location, GSG stats advance, `send_out_vote` returns `None` after an
+  absent-attended-percept step.
 
 `tests/unit/frameworks/models/` (Monty wiring, using `fakes/`)
 - `_attended_percepts` vs `sensor_module_outputs` separation; motor system still gets the raw percept;
-  LM inputs replaced; `lm_processed=True` on null steps; `_combine_inputs` drops LM-to-LM inputs on
-  null steps; no `attend` on motor-only steps.
+  LM inputs replaced; `lm_processed=True` on absent-attended-percept steps; `_combine_inputs` drops
+  LM-to-LM inputs on absent-attended-percept steps; no `attend` on motor-only steps.
 
 ### 6.2 Synthetic `i` vs `ı` test (with visualisation)
 
@@ -564,29 +582,31 @@ Built on `BaseGraphTest`-style fake `Message` objects (no simulator):
   `BurstSamplingHypothesesUpdater` (extend `get_elm_with_fake_object` to learn a second object as
   `new_object1`).
 - Inference on `ı`: feed the stem observations; assert both objects have (near-)equal MLH evidence.
-  Then feed `NullMessage(location=(0, 4.5, 0))`:
+  Then feed `AbsentAttendedPercept(location=(0, 4.5, 0))`:
   - every `i` hypothesis whose displaced location is within `max_match_distance` of the dot node is
     gone (hypothesis count for `i` drops by exactly that number);
   - every `ı` hypothesis is present with unchanged evidence;
   - MLH is now `ı`.
-- Controls: a null at a location neither predicts → no hypothesis removed anywhere; a null on the stem →
-  the aligned hypotheses of *both* objects are removed.
+- Controls: an absent attended percept at a location neither predicts → no hypothesis removed
+  anywhere; an absent attended percept on the stem → the aligned hypotheses of *both* objects are
+  removed.
 - Continue with stem observations afterwards and assert `ı` keeps accumulating evidence and converges.
-- Visualisation (`tools/null_observation_demo/plot_i_vs_dotless_i.py`, run manually, not in CI):
-  3-D scatter of both models, the hypothesis locations before/after the null step (removed ones
-  highlighted), the attended voxel, and evidence/hypothesis-count-over-steps curves for the two
-  objects. Figures saved to an output dir for inclusion in the eventual docs/PR.
+- Visualisation (`tools/absent_attended_percept_demo/plot_i_vs_dotless_i.py`, run manually, not in CI):
+  3-D scatter of both models, the hypothesis locations before/after the absent-attended-percept step
+  (removed ones highlighted), the attended voxel, and evidence/hypothesis-count-over-steps curves
+  for the two objects. Figures saved to an output dir for inclusion in the eventual docs/PR.
 
 ### 6.3 Integration tests
 
-- `evidence_null_observation.yaml` (mujoco, distant agent, `DefaultAttentionSystem` with the null
-  policy, `EvidenceGoalGenerator` with a small `min_post_goal_success_steps`) + a test asserting that
-  at least one `NullMessage` reached the LM, `matching_steps` counted it, the jump was undone on the
-  same step, and the graph learned in training contains no null locations.
+- `evidence_absent_attended_percept.yaml` (mujoco, distant agent, `DefaultAttentionSystem` with the
+  absent-attended-percept policy, `EvidenceGoalGenerator` with a small
+  `min_post_goal_success_steps`) + a test asserting that at least one `AbsentAttendedPercept`
+  reached the LM, `matching_steps` counted it, the jump was undone on the same step, and the graph
+  learned in training contains no absent locations.
 - Regression: `evidence_off_object` and `five_lm_off_object` unchanged with `NoopAttentionSystem`.
-- Benchmarks: run the hypothesis-testing distant-agent benchmark with the null policy on/off and report
-  `num_steps`/accuracy; the future-work doc anticipates a possible accuracy drop until OOMM handling
-  matures, hence the opt-in config.
+- Benchmarks: run the hypothesis-testing distant-agent benchmark with the absent-attended-percept
+  policy on/off and report `num_steps`/accuracy; the future-work doc anticipates a possible accuracy
+  drop until OOMM handling matures, hence the opt-in config.
 
 ---
 
@@ -597,36 +617,39 @@ Built on `BaseGraphTest`-style fake `Message` objects (no simulator):
   register a miss. Follow-up: motor-system feedback on the pursued goal so only that expectation is live.
 - **Surface agent / motor-only steps**: expectation persists across motor-only steps; evaluated at the
   first LM step. Not benchmarked in v1.
-- **Hierarchical LMs**: higher-level LMs receive the null via the SM channel; LM-to-LM inputs dropped
-  on null steps. Output `pass_message` is already gated on `get_currently_on_object()` so a null step
-  does not propagate a stale MLH upward (OOMM doc "Other details").
+- **Hierarchical LMs**: higher-level LMs receive the `AbsentAttendedPercept` via the SM channel;
+  LM-to-LM inputs dropped on absent-attended-percept steps. Output `pass_message` is already gated on
+  `get_currently_on_object()` so an absent-attended-percept step does not propagate a stale MLH
+  upward (OOMM doc "Other details").
 - **Percept filtering default**: `HardPerceptFilter` is implemented but not enabled in `default.yaml`
   (would change cows benchmarks); enabling it is a separate decision.
-- **Bottom-up null observations** (expectations from SM regions) are not part of this work.
+- **Bottom-up absent attended percepts** (expectations from SM regions) are not part of this work.
 - Docs to update on completion: `how-monty-works/attention-system.md` (PerceptFilter, top-down regions,
-  null observations), `learning-module/evidence-based-learning-module.md` (null matching rule), and the
-  two future-work items (status / link to this mechanism).
+  absent attended percepts), `learning-module/evidence-based-learning-module.md`
+  (absent-attended-percept matching rule), and the two future-work items (status / link to this
+  mechanism).
 
 ---
 
 ## 8. Decisions (resolved during review)
 
 1. **Percept landed on a surface but outside the top-down voxel** (e.g. the ray misses the dot and
-   hits the stem or a background object): replace all SM percepts with the null and drop the real
-   observation for that step. One LM update per Monty step.
+   hits the stem or a background object): replace all SM percepts with the `AbsentAttendedPercept`
+   and drop the real observation for that step. One LM update per Monty step.
 2. **Lifetime of a top-down expectation**: consumed (tag cleared) after its first evaluation, hit or
-   miss. Avoids a second, spurious null on the step after the undo-jump.
+   miss. Avoids a second, spurious absent attended percept on the step after the undo-jump.
 3. **Hit test**: exact voxel membership. Revisit (one-voxel dilation) only if the integration test
    shows on-object landings being classified as misses.
 4. **Punishment**: hypotheses that predict a surface at the attended location are force-removed on
-   the null step, regardless of evidence slope or age. No penalty parameter.
-5. **Voting**: an LM does not vote on a step where it processed a null observation.
-6. **Visualisation**: manual script under `tools/null_observation_demo/`, reusing the unit-test
+   the absent-attended-percept step, regardless of evidence slope or age.
+5. **Voting**: an LM does not vote on a step where it processed an `AbsentAttendedPercept`.
+6. **Visualisation**: manual script under `tools/absent_attended_percept_demo/`, reusing the unit-test
    synthetic objects.
 7. **Updater coverage**: `BurstSamplingHypothesesUpdater` only; `DefaultHypothesesUpdater` degrades
    to a warned no-op (displace only).
 
 Remaining judgement calls made in this plan (not blocking, but flagged):
-- Survivors' unchanged evidence is still pushed into the slope tracker on null steps (§4.6 step 4).
+- Survivors' unchanged evidence is still pushed into the slope tracker on absent-attended-percept
+  steps (§4.6 step 4).
 - `HardPerceptFilter` is implemented but left disabled in the default attention config.
 - Multi-LM goal proposals can register spurious misses until motor feedback exists (§4.3, §7).

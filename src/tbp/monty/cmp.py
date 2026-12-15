@@ -125,8 +125,8 @@ class Message:
     def is_from_sm(self) -> bool:
         return self.sender_type == "SM"
 
-    def is_null(self) -> bool:
-        """Return whether this message represents a null observation."""
+    def is_absent_attended_percept(self) -> bool:
+        """Return whether this message represents an absent attended percept."""
         return False
 
     def transform_morphological_features(self, translation=None, rotation=None):
@@ -390,12 +390,12 @@ class Goal(Message):
         assert isinstance(self.info, dict), "info must be a dictionary"
 
 
-class NullMessage(Message):
-    """Observation of *no surface* at an expected (attended) location.
+class AbsentAttendedPercept(Message):
+    """Percept representing the absence of a surface at an attended location.
 
-    Emitted by the attention system when a top-down expectation was not met.
-    Carries the attended location but no morphological or non-morphological
-    features.
+    This is a percept (a :class:`Message` containing a 3D location) emitted by
+    the attention system when a top-down expectation was not met. Carries the
+    attended location but no morphological or non-morphological features.
     """
 
     def __init__(
@@ -405,12 +405,12 @@ class NullMessage(Message):
         confidence: float = 1.0,
         info: dict[str, Any] | None = None,
     ) -> None:
-        """Initialize a null observation message.
+        """Initialize an absent attended percept.
 
         Args:
-            location: 3D location of the unattended/empty attended voxel center.
-            sender_id: Identifier of the sensor module channel this message stands
-                in for.
+            location: 3D location of the empty attended voxel center.
+            sender_id: Identifier of the sensor module channel this percept
+                stands in for.
             confidence: Message confidence in [0, 1]. Defaults to 1.0.
             info: Optional metadata dictionary (e.g. voxel coordinates, weight,
                 source).
@@ -431,12 +431,12 @@ class NullMessage(Message):
         )
         self._semantic_id = 0
 
-    def is_null(self) -> bool:
-        """Return True because this message represents a null observation."""
+    def is_absent_attended_percept(self) -> bool:
+        """Return True because this message represents an absent attended percept."""
         return True
 
     def get_on_object(self) -> bool:
-        """Null observations are never on an object.
+        """Absent attended percepts are never on an object.
 
         Returns:
             Always False.
@@ -444,8 +444,10 @@ class NullMessage(Message):
         return False
 
     def _check_all_attributes(self) -> None:
-        """Validate attributes required for a NullMessage."""
-        assert self.location is not None, "NullMessage location must not be None"
+        """Validate attributes required for an AbsentAttendedPercept."""
+        assert self.location is not None, (
+            "AbsentAttendedPercept location must not be None"
+        )
         assert self.location.shape == (3,), (
             f"Location must be a 3D vector but shape is {self.location.shape}"
         )
@@ -468,24 +470,26 @@ class NullMessage(Message):
         assert isinstance(self.info, dict), "info must be a dictionary"
 
 
-def encode_null_message(msg: NullMessage) -> dict[str, Any]:
-    """Encode a NullMessage into a dictionary.
+def encode_absent_attended_percept(
+    percept: AbsentAttendedPercept,
+) -> dict[str, Any]:
+    """Encode an AbsentAttendedPercept into a dictionary.
 
     Args:
-        msg: The NullMessage to encode.
+        percept: The AbsentAttendedPercept to encode.
 
     Returns:
-        A dictionary containing the NullMessage's attributes.
+        A dictionary containing the AbsentAttendedPercept's attributes.
     """
     return {
-        "type": "NullMessage",
-        "location": msg.location,
-        "confidence": msg.confidence,
-        "pass_message": msg.pass_message,
-        "process_features_in_lm": msg.process_features_in_lm,
-        "sender_id": msg.sender_id,
-        "sender_type": msg.sender_type,
-        "info": msg.info,
+        "type": "AbsentAttendedPercept",
+        "location": percept.location,
+        "confidence": percept.confidence,
+        "pass_message": percept.pass_message,
+        "process_features_in_lm": percept.process_features_in_lm,
+        "sender_id": percept.sender_id,
+        "sender_type": percept.sender_type,
+        "info": percept.info,
     }
 
 

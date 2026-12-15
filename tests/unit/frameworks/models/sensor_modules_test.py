@@ -17,7 +17,7 @@ import quaternion as qt
 from hypothesis import given
 from hypothesis import strategies as st
 
-from tbp.monty.attention.null_observation import DepthObservation
+from tbp.monty.attention.absent_attended_percept import DepthObservation
 from tbp.monty.cmp import Message
 from tbp.monty.frameworks.models.motor_system_state import AgentState, SensorState
 from tbp.monty.frameworks.models.sensor_modules import (

@@ -15,7 +15,7 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from tbp.monty.cmp import Goal, Message, NullMessage
+from tbp.monty.cmp import AbsentAttendedPercept, Goal, Message
 from tbp.monty.context import RuntimeContext
 from tbp.monty.frameworks.experiments.mode import ExperimentMode
 from tbp.monty.frameworks.models.evidence_matching.burst_sampling import (
@@ -485,13 +485,13 @@ class EvidenceGraphLMOffspringIntegrationTest(TestCase):
         lm.matching_step(ctx, [_make_sm_message(loc2, hsv=hsv2)])
         self.assertEqual(lm._hypotheses["new_object0"].count, count_before_goal)
 
-    def test_offspring_are_punished_by_null_observation_and_survivors_continue(
+    def test_offspring_are_punished_by_absent_attended_percept_and_survivors_continue(
         self,
     ) -> None:
-        """Verify offspring undergo normal null-observation culling/penalization.
+        """Verify offspring undergo normal absent-attended-percept culling/penalization.
 
-        When the true MLH is slightly misaligned and gets culled by a null
-        observation near the object boundary, offspring predicting a surface
+        When the true MLH is slightly misaligned and gets culled by an absent
+        attended percept near the object boundary, offspring predicting a surface
         are also culled/penalized while offspring outside the model survive and
         keep high evidence so recognition can continue.
         """
@@ -527,53 +527,52 @@ class EvidenceGraphLMOffspringIntegrationTest(TestCase):
 
         loc2, hsv2 = self._STEM_NODES[2]
         lm.matching_step(ctx, [_make_sm_message(loc2, hsv=hsv2)])
-        pre_null_hyps = lm._hypotheses["new_object0"]
-        pre_null_count = pre_null_hyps.count
-        pre_null_mlh_id = int(lm._get_current_mlh()["mlh_id"])
-        pre_null_mlh_ev = float(lm._get_current_mlh()["evidence"])
+        pre_absent_hyps = lm._hypotheses["new_object0"]
+        pre_absent_count = pre_absent_hyps.count
+        pre_absent_mlh_id = int(lm._get_current_mlh()["mlh_id"])
+        pre_absent_mlh_ev = float(lm._get_current_mlh()["evidence"])
 
-        # Disable further goal generation before the null step
+        # Disable further goal generation before the absent-attended-percept step
         gsg._check_need_new_output_goal = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
 
-        # Step 5: Receive a NullMessage just past the stem tip at y=0.032.
+        # Step 5: Receive an AbsentAttendedPercept just past the stem tip at y=0.032.
         # Displacement is +0.012 in y: the MLH lands at y=0.032, which is 2 mm
         # from the tip node (y=0.03) <= cull_radius (voxel_size / 2 = 2.5 mm),
         # so the MLH is CULLED. Offspring whose displaced locations land
         # <= 2.5 mm from the tip are also culled, while offspring pushed
         # >= 10 mm away are clamped at mlh_ev - 2.0.
-        null_msg = NullMessage(
+        absent_percept = AbsentAttendedPercept(
             location=np.array([0.0, 0.032, 0.0]),
             sender_id="patch",
             info={"voxel_size": 0.005},
         )
-        lm.matching_step(ctx, [null_msg])
+        lm.matching_step(ctx, [absent_percept])
 
-        post_null_hyps = lm._hypotheses["new_object0"]
+        post_absent_hyps = lm._hypotheses["new_object0"]
         tel = lm.hypotheses_updater_telemetry["new_object0"]
 
         # Both the original MLH and surface-predicting offspring were culled
-        self.assertIn(pre_null_mlh_id, tel["null_removed_ids"])
-        culled_offspring = tel["null_removed_ids"][
-            tel["null_removed_ids"] >= pre_null_count - 50
-        ]
+        removed_ids = tel["absent_attended_percept_removed_ids"]
+        self.assertIn(pre_absent_mlh_id, removed_ids)
+        culled_offspring = removed_ids[removed_ids >= pre_absent_count - 50]
         self.assertGreater(len(culled_offspring), 0)
-        self.assertLess(post_null_hyps.count, pre_null_count)
+        self.assertLess(post_absent_hyps.count, pre_absent_count)
 
-        # Clamped offspring rescue the object with evidence = pre_null_mlh_ev - 2.0
-        self.assertGreater(post_null_hyps.count, 0)
+        # Clamped offspring rescue the object with evidence = pre_absent_mlh_ev - 2.0
+        self.assertGreater(post_absent_hyps.count, 0)
         self.assertAlmostEqual(
-            float(np.max(post_null_hyps.evidence)),
-            pre_null_mlh_ev - 2.0,
+            float(np.max(post_absent_hyps.evidence)),
+            pre_absent_mlh_ev - 2.0,
             places=5,
         )
         # Tracker stays synchronized after culling
         tracker = lm.hypotheses_updater.evidence_slope_trackers["new_object0"]
-        self.assertEqual(tracker.total_size(), post_null_hyps.count)
+        self.assertEqual(tracker.total_size(), post_absent_hyps.count)
 
         # Step 4: Return to node 2 (y=0.02) and verify surviving offspring keep matching
         lm.matching_step(ctx, [_make_sm_message(loc2, hsv=hsv2)])
         self.assertEqual(tracker.total_size(), lm._hypotheses["new_object0"].count)
         self.assertGreater(
             float(lm._get_current_mlh()["evidence"]),
-            pre_null_mlh_ev - 2.0,
+            pre_absent_mlh_ev - 2.0,
         )

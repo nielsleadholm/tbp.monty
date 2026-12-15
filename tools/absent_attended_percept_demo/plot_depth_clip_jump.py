@@ -23,8 +23,8 @@ under both Baseline (``NoopAttentionSystem``) and Null Observations, rendering:
 
 Usage:
     MONTY_DATA=~/tbp/data MONTY_MODELS=~/tbp/results/monty/pretrained_models \
-        python tools/null_observation_demo/plot_depth_clip_jump.py \
-        --output-dir tools/null_observation_demo/output
+        python tools/absent_attended_percept_demo/plot_depth_clip_jump.py \
+        --output-dir tools/absent_attended_percept_demo/output
 """
 
 from __future__ import annotations
@@ -161,13 +161,13 @@ def _capture_ep8(*, use_noop: bool) -> dict:
                         float(np.max(h.evidence[f_m])) if np.any(f_m) else np.nan
                     )
                     curves["is_null"].append(
-                        1.0 if (att0 is not None and att0.is_null()) else 0.0
+                        1.0 if (att0 is not None and att0.is_absent_attended_percept()) else 0.0
                     )
 
                 if had_td and not snap and not use_noop:
                     raw0 = exp.model.sensor_module_outputs[0]
                     att0 = exp.model._attended_percepts[0]
-                    if att0 is not None and att0.is_null() and not raw0.get_on_object():
+                    if att0 is not None and att0.is_absent_attended_percept() and not raw0.get_on_object():
                         agent_state = prop["agent_id_0"]
                         cam_pos = np.asarray(agent_state.position, dtype=np.float64)
                         q = agent_state.rotation
@@ -358,7 +358,7 @@ def plot_depth_clip_jump(
             alpha=0.75,
             edgecolor="#5d11bf",
             linewidth=1.2,
-            label="5x5 mm center voxel (NullMessage)",
+            label="5x5 mm center voxel (AbsentAttendedPercept)",
             zorder=5,
         )
     )
@@ -621,7 +621,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/null_observation_demo/output"),
+        default=Path("tools/absent_attended_percept_demo/output"),
         help="Directory to write generated figures.",
     )
     args = parser.parse_args()

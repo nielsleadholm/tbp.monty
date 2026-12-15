@@ -27,7 +27,7 @@ class AttentionSystemTelemetry(Protocol):
 
     def grid(self, grid: VoxelGrid) -> None: ...
 
-    def null_observation(self, event: dict[str, Any]) -> None: ...
+    def absent_attended_percept(self, event: dict[str, Any]) -> None: ...
 
     def percept_filtering(self, filtered_sender_ids: list[str]) -> None: ...
 
@@ -44,7 +44,7 @@ class NoopAttentionSystemTelemetry(AttentionSystemTelemetry):
     def grid(self, grid: VoxelGrid) -> None:
         pass
 
-    def null_observation(self, event: dict[str, Any]) -> None:
+    def absent_attended_percept(self, event: dict[str, Any]) -> None:
         pass
 
     def percept_filtering(self, filtered_sender_ids: list[str]) -> None:
@@ -54,7 +54,7 @@ class NoopAttentionSystemTelemetry(AttentionSystemTelemetry):
         return dict(
             grids=[],
             proposed_grids=[],
-            null_observations=[],
+            absent_attended_percepts=[],
             percept_filtering=[],
         )
 
@@ -63,13 +63,13 @@ class DefaultAttentionSystemTelemetry(AttentionSystemTelemetry):
     def __init__(self) -> None:
         self._grids: list[VoxelGrid] = []
         self._proposed_grids: list[VoxelGrid] = []
-        self._null_observations: list[dict[str, Any]] = []
+        self._absent_attended_percepts: list[dict[str, Any]] = []
         self._percept_filtering: list[list[str]] = []
 
     def reset(self) -> None:
         self._grids = []
         self._proposed_grids = []
-        self._null_observations = []
+        self._absent_attended_percepts = []
         self._percept_filtering = []
 
     def grid(self, grid: VoxelGrid) -> None:
@@ -78,8 +78,8 @@ class DefaultAttentionSystemTelemetry(AttentionSystemTelemetry):
     def proposed_grid(self, grid: VoxelGrid) -> None:
         self._proposed_grids.append(grid)
 
-    def null_observation(self, event: dict[str, Any]) -> None:
-        self._null_observations.append(event)
+    def absent_attended_percept(self, event: dict[str, Any]) -> None:
+        self._absent_attended_percepts.append(event)
 
     def percept_filtering(self, filtered_sender_ids: list[str]) -> None:
         self._percept_filtering.append(list(filtered_sender_ids))
@@ -88,6 +88,6 @@ class DefaultAttentionSystemTelemetry(AttentionSystemTelemetry):
         return dict(
             grids=list(self._grids),
             proposed_grids=list(self._proposed_grids),
-            null_observations=list(self._null_observations),
+            absent_attended_percepts=list(self._absent_attended_percepts),
             percept_filtering=list(self._percept_filtering),
         )

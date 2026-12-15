@@ -21,7 +21,7 @@ Uses the official TBP Scientific Notation color palette:
   - Pink   (#f737bd): Control (no null observations) accuracy bars
 
 Usage:
-    python tools/null_observation_demo/plot_vertical_bar_vs_i_results.py
+    python tools/absent_attended_percept_demo/plot_vertical_bar_vs_i_results.py
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def _load_run_data(json_path: Path, episode_id: int) -> tuple[dict, dict]:
                 )
                 null_steps = [
                     idx
-                    for idx, flag in enumerate(lm.get("null_observation_steps", []))
+                    for idx, flag in enumerate(lm.get("absent_attended_percept_steps", lm.get("null_observation_steps", [])))
                     if flag
                 ]
                 ep_data = {
@@ -357,14 +357,14 @@ def make_figure(
             0,
             "Distant Agent",
             "eval_subgraph_objects_dist_agent",
-            "eval_subgraph_objects_dist_agent_no_null_obs",
+            "eval_subgraph_objects_dist_agent_no_absent_attended_percept",
             dist_episode,
         ),
         (
             1,
             "Surface Agent",
             "eval_subgraph_objects_surf_agent",
-            "eval_subgraph_objects_surf_agent_no_null_obs",
+            "eval_subgraph_objects_surf_agent_no_absent_attended_percept",
             surf_episode,
         ),
     ]
@@ -438,7 +438,7 @@ def main() -> None:
         "--output-path",
         type=Path,
         default=Path(
-            "tools/null_observation_demo/output/vertical_bar_vs_i_results.png"
+            "tools/absent_attended_percept_demo/output/vertical_bar_vs_i_results.png"
         ),
         help="Destination path for the composite PNG figure.",
     )

@@ -168,8 +168,8 @@ class DefaultHypothesesUpdaterGetAllInformedPosesTest(TestCase):
         self.assertIn("Unsupported pose_vector type:", str(error.exception))
 
 
-class DefaultHypothesesUpdaterNullObservationTest(TestCase):
-    def test_process_null_observation_warns_once_per_episode_and_returns_unchanged(
+class DefaultHypothesesUpdaterAbsentAttendedPerceptTest(TestCase):
+    def test_process_absent_attended_percept_warns_once_and_returns_unchanged(
         self,
     ) -> None:
         updater = DefaultHypothesesUpdater(
@@ -189,8 +189,12 @@ class DefaultHypothesesUpdaterNullObservationTest(TestCase):
             "tbp.monty.frameworks.models.evidence_matching.hypotheses_updater",
             level="WARNING",
         ) as logs:
-            out1, tel1 = updater.process_null_observation(hyps, "obj0", "patch")
-            out2, tel2 = updater.process_null_observation(hyps, "obj0", "patch")
+            out1, tel1 = updater.process_absent_attended_percept(
+                hyps, "obj0", "patch"
+            )
+            out2, tel2 = updater.process_absent_attended_percept(
+                hyps, "obj0", "patch"
+            )
 
         self.assertIs(out1, hyps)
         self.assertIs(out2, hyps)
@@ -204,5 +208,5 @@ class DefaultHypothesesUpdaterNullObservationTest(TestCase):
             "tbp.monty.frameworks.models.evidence_matching.hypotheses_updater",
             level="WARNING",
         ) as logs_after_reset:
-            updater.process_null_observation(hyps, "obj0", "patch")
+            updater.process_absent_attended_percept(hyps, "obj0", "patch")
         self.assertEqual(len(logs_after_reset.records), 1)

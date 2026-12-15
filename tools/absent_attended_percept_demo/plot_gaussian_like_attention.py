@@ -14,12 +14,12 @@ voxelized by ``DefaultAttentionSystem(voxel_size=0.005)``:
     - 1 center 5x5x5 mm voxel at ``MAX_WEIGHT = 1.0``
     - 26 neighboring 5x5x5 mm voxels (faces, edges, corners) at ``0.5``
   - On-object percepts landing anywhere inside the 27-voxel cube count as hits.
-  - Misses emit a ``NullMessage`` located at the center of the highest-weight
+  - Misses emit a ``AbsentAttendedPercept`` located at the center of the highest-weight
     (center) voxel and clear the ``top_down`` tag on all 27 voxels.
 
 Usage:
-    python tools/null_observation_demo/plot_gaussian_like_attention.py \
-        --output-dir tools/null_observation_demo/output
+    python tools/absent_attended_percept_demo/plot_gaussian_like_attention.py \
+        --output-dir tools/absent_attended_percept_demo/output
 """
 
 from __future__ import annotations
@@ -33,7 +33,9 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Patch
 
 from tbp.monty.attention.attention_system import DefaultAttentionSystem
-from tbp.monty.attention.null_observation import TopDownNullObservationPolicy
+from tbp.monty.attention.absent_attended_percept import (
+    TopDownAbsentAttendedPerceptPolicy,
+)
 from tbp.monty.cmp import Goal, Message
 from tbp.monty.frameworks.models.graph_matching import GraphLM
 from tbp.monty.geometry import SurfaceNormal, SurfacePoseVectors
@@ -63,7 +65,7 @@ def run_demo() -> dict:
 
     Returns:
         Dictionary with the voxel grid, goal location, hit/miss examples, and
-        resulting ``NullMessage`` location.
+        resulting ``AbsentAttendedPercept`` location.
     """
     voxel_size = 0.005  # 5 mm voxels -> 3x3x3 = 15x15x15 mm cube
     goal_loc = np.array([0.0112, 0.0238, 0.0309])  # off-center inside voxel (2, 4, 6)
@@ -90,7 +92,7 @@ def run_demo() -> dict:
     region = lm.propose_region()
     system = DefaultAttentionSystem(
         voxel_size=voxel_size,
-        null_observation_policy=TopDownNullObservationPolicy(),
+        absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
     )
     system.step(lm._goals, [region])
     grid_df = system._grid.to_pandas().copy()
@@ -98,13 +100,13 @@ def run_demo() -> dict:
     # Example 1: On-object percept landing in a neighbor voxel (4.2 mm from goal) -> HIT
     neighbor_hit_loc = np.array([0.0154, 0.0265, 0.0325])
     hit_out = system.attend([_make_sm_message(neighbor_hit_loc, on_object=True)])
-    assert hit_out[0] is not None and not hit_out[0].is_null()
+    assert hit_out[0] is not None and not hit_out[0].is_absent_attended_percept()
 
     # Re-propose same region and test Example 2: percept outside the 15 mm cube -> MISS
     system.step(lm._goals, [region])
     miss_loc = np.array([0.0245, 0.0290, 0.0325])
     miss_out = system.attend([_make_sm_message(miss_loc, on_object=False)])
-    assert miss_out[0] is not None and miss_out[0].is_null()
+    assert miss_out[0] is not None and miss_out[0].is_absent_attended_percept()
 
     return {
         "voxel_size": voxel_size,
@@ -286,7 +288,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
         edgecolors="#5d11bf",
         linewidths=2.4,
         zorder=7,
-        label="NullMessage location (max-w center)",
+        label="AbsentAttendedPercept location (max-w center)",
     )
     ax2d.scatter(
         [hit_rel_mm[0]],
@@ -352,7 +354,7 @@ def plot_gaussian_like_attention(data: dict, output_path: Path) -> None:
     ax_bar.set_ylabel("Top-Down Attention Weight")
     ax_bar.set_title(
         "Voxel Weight Distribution (Total = 27 Voxels)\n"
-        "Unique peak at center -> unambiguous NullMessage location",
+        "Unique peak at center -> unambiguous AbsentAttendedPercept location",
         fontsize=10,
     )
     ax_bar.grid(visible=True, axis="y", alpha=0.3)
@@ -373,7 +375,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/null_observation_demo/output"),
+        default=Path("tools/absent_attended_percept_demo/output"),
         help="Directory to write generated figures.",
     )
     args = parser.parse_args()
@@ -384,7 +386,7 @@ def main() -> None:
     print(f"Saved figure to {out_file}")
     print(f"Total voxels: {len(data['grid_df'])}")
     print(
-        f"NullMessage location: {np.round(data['null_msg_loc'], 5).tolist()} "
+        f"AbsentAttendedPercept location: {np.round(data['null_msg_loc'], 5).tolist()} "
         f"(voxel={data['null_msg_voxel']}, weight={data['null_msg_weight']})"
     )
 

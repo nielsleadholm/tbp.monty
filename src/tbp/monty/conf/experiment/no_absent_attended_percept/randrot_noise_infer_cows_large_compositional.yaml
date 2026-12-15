@@ -35,4 +35,4 @@ experiment:
       object_init_sampler:
         _target_: tbp.monty.frameworks.environments.object_init_samplers.RandomRotation
     logging:
-      run_name: randrot_noise_infer_cows_large_compositional_no_null_obs
+      run_name: randrot_noise_infer_cows_large_compositional_no_absent_attended_percept

@@ -32,4 +32,4 @@ experiment:
       env_init_args:
         data_path: ${path.expanduser:${oc.env:MONTY_DATA}/compositional_objects_1.4_mujoco}
     logging:
-      run_name: base_infer_cows_small_compositional_no_null_obs
+      run_name: base_infer_cows_small_compositional_no_absent_attended_percept

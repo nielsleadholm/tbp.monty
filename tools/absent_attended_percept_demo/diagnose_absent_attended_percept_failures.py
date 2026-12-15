@@ -10,9 +10,9 @@
 
 Replays specific episode indices under both the Offspring Control and
 Null Observations + Offspring conditions with lightweight runtime hooks on:
-  - ``TopDownNullObservationPolicy.__call__`` (hit / occluded / miss, all 7 SM
+  - ``TopDownAbsentAttendedPerceptPolicy.__call__`` (hit / occluded / miss, all 7 SM
     locations & on_object flags, distances to top-down voxel center, ray geometry)
-  - ``BurstSamplingHypothesesUpdater.process_null_observation`` (exact pre/post
+  - ``BurstSamplingHypothesesUpdater.process_absent_attended_percept`` (exact pre/post
     evidence, culled/penalized/clamped counts, and nearest-node distances for the
     ground-truth object and the predicted/MLH object)
   - ``EvidenceGraphLM.matching_step`` (per-step MLH, GT evidence & rank, goal
@@ -125,8 +125,8 @@ def run_traced_episode(
 
         exp.model.aggregate_sensory_inputs = wrapped_agg
 
-        # Hook TopDownNullObservationPolicy if present
-        null_policy = getattr(attn, "_null_policy", None)
+        # Hook TopDownAbsentAttendedPerceptPolicy if present
+        null_policy = getattr(attn, "_absent_attended_percept_policy", None)
         if null_policy is not None and hasattr(null_policy, "_is_occluded"):
             orig_policy_call = null_policy.__call__
 
@@ -217,8 +217,8 @@ def run_traced_episode(
                     )
                     # Determine outcome from telemetry or result
                     telem_ev = (
-                        telemetry._null_observations[-1]
-                        if telemetry is not None and telemetry._null_observations
+                        telemetry._absent_attended_percepts[-1]
+                        if telemetry is not None and telemetry._absent_attended_percepts
                         else {}
                     )
                     eval_record = {
@@ -244,10 +244,10 @@ def run_traced_episode(
                     voxel_grid, percepts, telemetry, sensor_positions
                 )
 
-            attn._null_policy = wrapped_policy_call
+            attn._absent_attended_percept_policy = wrapped_policy_call
 
-        # Hook process_null_observation on updater
-        orig_proc_null = updater.process_null_observation
+        # Hook process_absent_attended_percept on updater
+        orig_proc_null = updater.process_absent_attended_percept
 
         def wrapped_proc_null(hypotheses, graph_id, input_channel, cull_distance=None):
             # Capture GT object name from experiment
@@ -321,23 +321,26 @@ def run_traced_episode(
                             if post_max_ev is not None
                             else None
                         ),
-                        "n_null_removed": len(telemetry.get("null_removed_ids", [])),
-                        "n_null_penalized": len(telemetry.get("null_penalized_ids", [])),
+                        "n_null_removed": len(telemetry.get("absent_attended_percept_removed_ids", [])),
+                        "n_null_penalized": len(telemetry.get("absent_attended_percept_penalized_ids", [])),
                         "post_best_pose_err_deg": post_best_pose_err,
                     }
                 )
                 trace["null_lm_updates"].append(pre_info)
             return updated, telemetry
 
-        updater.process_null_observation = wrapped_proc_null
+        updater.process_absent_attended_percept = wrapped_proc_null
 
         # Hook matching_step on LM to record timeline & goal proposals
         orig_matching = lm.matching_step
 
         def wrapped_matching(ctx, percepts):
             state["matching_step_idx"] += 1
-            is_null = any(getattr(p, "is_null", lambda: False)() for p in percepts)
-            is_loc_only = (not is_null) and not any(
+            is_absent = any(
+                getattr(p, "is_absent_attended_percept", lambda: False)()
+                for p in percepts
+            )
+            is_loc_only = (not is_absent) and not any(
                 p.process_features_in_lm for p in percepts if p.is_from_sm()
             )
             orig_matching(ctx, percepts)
@@ -395,7 +398,7 @@ def run_traced_episode(
                 {
                     "mstep": state["matching_step_idx"],
                     "monty_step": state["monty_step_idx"],
-                    "is_null": is_null,
+                    "is_absent_attended_percept": is_absent,
                     "mlh": mlh_id,
                     "mlh_ev": mlh_ev,
                     "gt_obj": gt_obj,
@@ -440,26 +443,26 @@ def run_traced_episode(
 
 def main() -> None:
     out_root = Path(
-        "/Users/nleadholm/tbp/tbp.monty/tools/null_observation_demo/output/v11_failure_analysis/traces"
+        "/Users/nleadholm/tbp/tbp.monty/tools/absent_attended_percept_demo/output/v11_failure_analysis/traces"
     )
     out_root.mkdir(parents=True, exist_ok=True)
 
     cases = [
         (
             "exp1_rawnoise_10dist_surf",
-            "no_null_obs/randomrot_rawnoise_10distinctobj_surf_agent",
+            "no_absent_attended_percept/randomrot_rawnoise_10distinctobj_surf_agent",
             "randomrot_rawnoise_10distinctobj_surf_agent",
             [19, 29, 45, 59, 78, 79, 99],
         ),
         (
             "exp2_77obj_dist",
-            "no_null_obs/randrot_noise_77obj_dist_agent",
+            "no_absent_attended_percept/randrot_noise_77obj_dist_agent",
             "randrot_noise_77obj_dist_agent",
             [18, 190, 204, 214],
         ),
         (
             "exp3_10simobj_surf",
-            "no_null_obs/randrot_noise_10simobj_surf_agent",
+            "no_absent_attended_percept/randrot_noise_10simobj_surf_agent",
             "randrot_noise_10simobj_surf_agent",
             [39, 3, 22, 83],
         ),

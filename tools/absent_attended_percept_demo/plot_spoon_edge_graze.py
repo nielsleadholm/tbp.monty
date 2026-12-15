@@ -11,14 +11,14 @@
 Captures episode 3 (``spoon``), matching step 19 of
 ``base_config_10distinctobj_surf_agent``, where a 3.7-degree pose error on the
 MLH causes a hypothesis-testing jump to graze past the thin edge of the spoon
-into empty space, emitting a ``NullMessage`` that force-deletes both the 3.7°
+into empty space, emitting a ``AbsentAttendedPercept`` that force-deletes both the 3.7°
 MLH and the exact 0.0° ground-truth pose hypothesis (because both lie within
 ``max_match_distance = 10 mm`` of the spoon's stored nodes).
 
 Usage:
     MONTY_DATA=~/tbp/data MONTY_MODELS=~/tbp/results/monty/pretrained_models \
-        python tools/null_observation_demo/plot_spoon_edge_graze.py \
-        --output-dir tools/null_observation_demo/output
+        python tools/absent_attended_percept_demo/plot_spoon_edge_graze.py \
+        --output-dir tools/absent_attended_percept_demo/output
 """
 
 from __future__ import annotations
@@ -115,7 +115,7 @@ def capture_spoon_graze() -> dict:
                 if pre_state is not None:
                     raw = exp.model.sensor_module_outputs[0]
                     att = exp.model._attended_percepts[0]
-                    if att.is_null() and not snapshot:
+                    if att.is_absent_attended_percept() and not snapshot:
                         gt_rot = Rotation.from_quat(lm.primary_target_rotation_quat)
                         disp = att.location - pre_state["last_loc"]
                         # Compute displaced locations for ALL pre-step spoon hyps
@@ -326,7 +326,7 @@ def plot_spoon_edge_graze(snap: dict, output_path: Path) -> None:
         facecolors="none",
         edgecolors="#5d11bf",
         linewidths=2.2,
-        label="NullMessage location (center voxel)",
+        label="AbsentAttendedPercept location (center voxel)",
         zorder=9,
     )
     # Closest true spoon point to goal
@@ -526,7 +526,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/null_observation_demo/output"),
+        default=Path("tools/absent_attended_percept_demo/output"),
         help="Directory to write generated figures.",
     )
     args = parser.parse_args()

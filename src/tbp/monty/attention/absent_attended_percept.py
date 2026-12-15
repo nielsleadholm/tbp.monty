@@ -18,7 +18,7 @@ import pandas as pd
 
 from tbp.monty.attention.telemetry import AttentionSystemTelemetry
 from tbp.monty.attention.voxel_grid import Voxel, VoxelGrid
-from tbp.monty.cmp import Message, NullMessage
+from tbp.monty.cmp import AbsentAttendedPercept, Message
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ class DepthObservation:
     sensor_position: npt.NDArray[np.float64]
 
 
-class NullObservationPolicy(Protocol):
+class AbsentAttendedPerceptPolicy(Protocol):
     def __call__(
         self,
         voxel_grid: VoxelGrid,
@@ -54,8 +54,8 @@ class NullObservationPolicy(Protocol):
     ) -> list[Message | None] | None: ...
 
 
-class NoopNullObservationPolicy(NullObservationPolicy):
-    """Never emit null observations."""
+class NoopAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
+    """Never emit absent attended percepts."""
 
     def __call__(
         self,
@@ -68,12 +68,13 @@ class NoopNullObservationPolicy(NullObservationPolicy):
         return None
 
 
-class TopDownNullObservationPolicy(NullObservationPolicy):
-    """Emit NullMessages when no surface is visible in a top-down voxel.
+class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
+    """Emit AbsentAttendedPercepts when no surface is visible in a top-down voxel.
 
     Rules:
         - Only positively weighted voxels tagged ``top_down`` represent live
-          expectations. If there are none, returns ``None`` (no null emitted).
+          expectations. If there are none, returns ``None`` (no absent attended
+          percept emitted).
         - When ``depth_observations`` are provided (from a wide receptive-field
           depth sensor module such as ``DepthAttentionSM``), evaluates both
           visibility and occlusion directly over the full 3D point cloud of
@@ -83,7 +84,8 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
             2. **Occlusion**: If not hit, True if any observed 3D point lies
                strictly between its sensor and the attended top-down voxel box
                along a camera ray entering that box. An occluded goal yields no
-               evidence of empty space, so no ``NullMessage`` is emitted.
+               evidence of empty space, so no ``AbsentAttendedPercept`` is
+               emitted.
         - When ``depth_observations`` are not provided, falls back to checking
           on-object CMP SM percepts (``is_from_sm()``, ``get_on_object()``,
           ``location is not None``) for voxel membership and viewing-corridor
@@ -94,9 +96,9 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
         - On a hit or occlusion, returns ``None`` so normal percept processing
           proceeds.
         - On a miss, returns a list aligned with ``percepts`` where every SM
-          percept is replaced by a :class:`NullMessage` located at the center of
-          the highest-weight top-down voxel (preserving each SM percept's
-          ``sender_id``), while ``None`` slots (e.g. view-finder or
+          percept is replaced by an :class:`AbsentAttendedPercept` located at
+          the center of the highest-weight top-down voxel (preserving each SM
+          percept's ``sender_id``), while ``None`` slots (e.g. view-finder or
           non-CMP attention SMs) are preserved so ``sm_to_lm_matrix`` indexing
           stays intact.
     """
@@ -286,7 +288,7 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
             )
 
         if telemetry is not None:
-            telemetry.null_observation(
+            telemetry.absent_attended_percept(
                 {
                     "voxel": target,
                     "center": center,
@@ -303,7 +305,7 @@ class TopDownNullObservationPolicy(NullObservationPolicy):
             return None
 
         return [
-            NullMessage(
+            AbsentAttendedPercept(
                 location=center,
                 sender_id=p.sender_id,
                 info={

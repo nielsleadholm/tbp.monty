@@ -36,4 +36,4 @@ experiment:
         _target_: tbp.monty.frameworks.environments.object_init_samplers.Predefined
         rotations: ${constants.rotations_3}
     logging:
-      run_name: base_infer_cows_large_compositional_random_locs_no_null_obs
+      run_name: base_infer_cows_large_compositional_random_locs_no_absent_attended_percept

@@ -131,11 +131,11 @@ class EvidenceSlopeTracker:
                 evidence. Recorded alongside `values` in a parallel buffer and used by
                 `calculate_slopes` to normalize per-step diffs. Defaults to 1.
             clamped_mask: Optional boolean mask of shape ``(N,)`` indicating
-                hypotheses whose evidence was intentionally clamped (e.g. out-of-model
-                null observations). For clamped hypotheses, the newly appended step
-                diff is set equal to their existing slope (keeping the mean slope
-                fixed without distorting the next step's diff), and their age is not
-                incremented.
+                hypotheses whose evidence was intentionally clamped (e.g.
+                out-of-model absent attended percepts). For clamped hypotheses,
+                the newly appended step diff is set equal to their existing
+                slope (keeping the mean slope fixed without distorting the next
+                step's diff), and their age is not incremented.
 
         Raises:
             ValueError: If the number of values doesn't match the number of hypotheses.

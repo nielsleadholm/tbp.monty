@@ -20,7 +20,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from omegaconf import OmegaConf
 
-from tbp.monty.cmp import Goal, Message, NullMessage
+from tbp.monty.cmp import AbsentAttendedPercept, Goal, Message
 from tbp.monty.frameworks.experiments.mode import ExperimentMode
 from tbp.monty.frameworks.models.evidence_matching.burst_sampling import (
     BurstSamplingHypothesesUpdater,
@@ -1017,7 +1017,7 @@ class MlhOnModelTest(unittest.TestCase):
         self.assertEqual(on_model, mlh_on_model_case.mlh_on_model)
 
 
-class EvidenceLMNullObservationTest(BaseGraphTest):
+class EvidenceLMAbsentAttendedPerceptTest(BaseGraphTest):
     def _make_stem_obs(self, y_values: list[float]) -> list[Message]:
         """Build synthetic stem observations along Y with distinct hue per node.
 
@@ -1124,7 +1124,7 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         graph_lm.fixme_reset_ground_truth(primary_target=self.placeholder_target)
         return graph_lm
 
-    def test_i_vs_dotless_i_null_at_dot_prunes_i_and_preserves_dotless_i(
+    def test_i_vs_dotless_i_absent_at_dot_prunes_i_and_preserves_dotless_i(
         self,
     ) -> None:
         gsg = EvidenceGoalGenerator(
@@ -1150,8 +1150,8 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         )
 
         # Compute expected culled 'i' hypotheses (d <= max_match_distance / 2).
-        null_loc = np.array([0.0, 4.5, 0.0])
-        disp = null_loc - lm.buffer.last_location
+        absent_loc = np.array([0.0, 4.5, 0.0])
+        disp = absent_loc - lm.buffer.last_location
         displaced_i = lm.hypotheses_updater.displace_hypotheses(
             lm._hypotheses["new_object1"], disp, "new_object1"
         )
@@ -1163,10 +1163,10 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         count_i_before = lm._hypotheses["new_object1"].count
         count_dotless_before = lm._hypotheses["new_object0"].count
 
-        # Feed NullMessage at the dot location.
-        null_msg = NullMessage(location=null_loc, sender_id="patch")
+        # Feed AbsentAttendedPercept at the dot location.
+        absent_percept = AbsentAttendedPercept(location=absent_loc, sender_id="patch")
         lm.add_lm_processing_to_buffer_stats(lm_processed=True)
-        lm.matching_step(self.ctx, [null_msg])
+        lm.matching_step(self.ctx, [absent_percept])
 
         # 'i' hypotheses predicting the dot within cull_radius were culled.
         self.assertEqual(
@@ -1185,16 +1185,16 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
             float(np.max(lm._hypotheses["new_object1"].evidence)),
         )
 
-        # Buffer & voting invariants on a null step:
+        # Buffer & voting invariants on an absent-attended-percept step:
         self.assertFalse(lm.buffer.get_currently_on_object())
-        np.testing.assert_array_equal(lm.buffer.last_location, null_loc)
-        # Null location must not appear in on-object locations (never learned).
+        np.testing.assert_array_equal(lm.buffer.last_location, absent_loc)
+        # Absent location must not appear in on-object locations (never learned).
         on_obj_locs = lm.buffer.get_all_locations_on_object()
         self.assertEqual(len(on_obj_locs), len(stem_obs))
-        self.assertFalse(np.any(np.all(np.isclose(on_obj_locs, null_loc), axis=1)))
-        # Null step recorded in buffer stats; LM does not vote on a null step.
+        self.assertFalse(np.any(np.all(np.isclose(on_obj_locs, absent_loc), axis=1)))
+        # Absent step recorded in buffer stats; LM does not vote on an absent step.
         self.assertEqual(
-            lm.buffer.stats["null_observation_steps"],
+            lm.buffer.stats["absent_attended_percept_steps"],
             [False, False, False, False, True],
         )
         self.assertIsNone(lm.send_out_vote())
@@ -1213,8 +1213,8 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         self.assertIsNotNone(lm.send_out_vote())
 
     def test_i_vs_dotless_i_controls_empty_space_and_on_stem(self) -> None:
-        # Control 1: null far away where neither dotless-i nor 'i' predicts a
-        # surface -> no hypothesis removed anywhere.
+        # Control 1: absent percept far away where neither dotless-i nor 'i'
+        # predicts a surface -> no hypothesis removed anywhere.
         lm = self._build_i_vs_dotless_i_lm()
         for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
             lm.add_lm_processing_to_buffer_stats(lm_processed=True)
@@ -1225,7 +1225,11 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         lm.add_lm_processing_to_buffer_stats(lm_processed=True)
         lm.matching_step(
             self.ctx,
-            [NullMessage(location=np.array([10.0, 10.0, 10.0]), sender_id="patch")],
+            [
+                AbsentAttendedPercept(
+                    location=np.array([10.0, 10.0, 10.0]), sender_id="patch"
+                )
+            ],
         )
         for gid, expected_count in counts_before.items():
             self.assertEqual(lm._hypotheses[gid].count, expected_count)
@@ -1233,8 +1237,8 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
                 lm._hypotheses[gid].evidence, ev_before[gid]
             )
 
-        # Control 2: null on the stem itself (0, 2, 0) -> aligned hypotheses of
-        # BOTH dotless-i and 'i' lose evidence.
+        # Control 2: absent percept on the stem itself (0, 2, 0) -> aligned
+        # hypotheses of BOTH dotless-i and 'i' lose evidence.
         lm2 = self._build_i_vs_dotless_i_lm()
         for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
             lm2.add_lm_processing_to_buffer_stats(lm_processed=True)
@@ -1246,7 +1250,11 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         lm2.add_lm_processing_to_buffer_stats(lm_processed=True)
         lm2.matching_step(
             self.ctx,
-            [NullMessage(location=np.array([0.0, 2.0, 0.0]), sender_id="patch")],
+            [
+                AbsentAttendedPercept(
+                    location=np.array([0.0, 2.0, 0.0]), sender_id="patch"
+                )
+            ],
         )
         # The aligned MLH of both objects predicted the stem node and dropped sharply.
         self.assertLess(
@@ -1256,7 +1264,7 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
             float(np.max(lm2._hypotheses["new_object1"].evidence)), max_before_1
         )
 
-    def test_null_observation_two_zone_cull_and_taper(self) -> None:
+    def test_absent_attended_percept_two_zone_cull_and_taper(self) -> None:
         # With voxel_size=0.05 (cull_distance=voxel_size/2=0.025) and
         # max_match_distance=0.25:
         #   - d <= 0.025 -> culled
@@ -1272,13 +1280,13 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
         mlh_idx = int(np.argmax(ev_i_before))
         # Offset by 0.1375 from the dot -> halfway between 0.025 (cull) and 0.25 (0)!
         # Should NOT cull aligned 'i' hyps, but SHOULD taper their evidence by -2.5.
-        null_taper_msg = NullMessage(
+        absent_taper_percept = AbsentAttendedPercept(
             location=np.array([0.1375, 4.5, 0.0]),
             sender_id="patch",
             info={"voxel_size": 0.05},
         )
         lm.add_lm_processing_to_buffer_stats(lm_processed=True)
-        lm.matching_step(self.ctx, [null_taper_msg])
+        lm.matching_step(self.ctx, [absent_taper_percept])
         self.assertEqual(lm._hypotheses["new_object1"].count, count_i_before)
         # Top 'i' MLH was at d=0.1375 -> taper=(0.25-0.1375)/(0.25-0.025)=0.5 -> -2.5!
         self.assertAlmostEqual(
@@ -1308,14 +1316,16 @@ class EvidenceLMNullObservationTest(BaseGraphTest):
             )
         ]
 
-        # After 4 observations, MLH age is < default min_mlh_age_for_null (10)
+        # After 4 observations, MLH age is < default
+        # min_mlh_age_for_absent_attended_percept (10)
         # -> region is still proposed for goal filtering, but top_down is False.
-        self.assertEqual(lm.min_mlh_age_for_null, 10)
+        self.assertEqual(lm.min_mlh_age_for_absent_attended_percept, 10)
         region_young = lm.propose_region()
         self.assertGreater(len(region_young.locations), 0)
         self.assertFalse(np.any(region_young.top_down))
 
-        # Once MLH age reaches min_mlh_age_for_null -> top_down is True.
+        # Once MLH age reaches min_mlh_age_for_absent_attended_percept ->
+        # top_down is True.
         mlh = lm.current_mlh
         tracker = lm.hypotheses_updater.evidence_slope_trackers[mlh["graph_id"]]
         tracker._hyp_age[int(mlh["mlh_id"])] = 10

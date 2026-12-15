@@ -1065,13 +1065,13 @@ class BurstSamplingSampleFromChannelTest(TestCase):
         self.assertIn("Unsupported pose_vector type:", str(error.exception))
 
 
-class BurstSamplingNullObservationTest(TestCase):
+class BurstSamplingAbsentAttendedPerceptTest(TestCase):
     def _make_updater(
         self,
         *,
         include_telemetry: bool = False,
         deletion_trigger_slope: float = 0.5,
-        null_observation_penalty: float = 5.0,
+        absent_attended_percept_penalty: float = 5.0,
         max_match_distance: float = 0.01,
     ) -> tuple[BurstSamplingHypothesesUpdater, Mock]:
         mock_graph_memory = Mock()
@@ -1084,20 +1084,22 @@ class BurstSamplingNullObservationTest(TestCase):
             evidence_threshold_config="all",
             deletion_trigger_slope=deletion_trigger_slope,
             include_telemetry=include_telemetry,
-            null_observation_penalty=null_observation_penalty,
+            absent_attended_percept_penalty=absent_attended_percept_penalty,
         )
         return updater, mock_graph_memory
 
-    def test_negative_null_observation_penalty_raises_value_error(self) -> None:
+    def test_negative_absent_attended_percept_penalty_raises_value_error(
+        self,
+    ) -> None:
         with self.assertRaises(ValueError):
-            self._make_updater(null_observation_penalty=-1.0)
+            self._make_updater(absent_attended_percept_penalty=-1.0)
 
     def test_culls_within_5mm_tapers_5_to_10mm_and_clamps_beyond_10mm(
         self,
     ) -> None:
         updater, _ = self._make_updater(
             include_telemetry=True,
-            null_observation_penalty=5.0,
+            absent_attended_percept_penalty=5.0,
             max_match_distance=0.01,
         )
         # 5 hypotheses:
@@ -1124,7 +1126,7 @@ class BurstSamplingNullObservationTest(TestCase):
         )
         updater.sampling_burst_steps = 3
 
-        updated, telemetry = updater.process_null_observation(
+        updated, telemetry = updater.process_absent_attended_percept(
             hyps, "obj0", "patch", cull_distance=0.005
         )
 
@@ -1139,9 +1141,13 @@ class BurstSamplingNullObservationTest(TestCase):
         # Burst steps were NOT consumed.
         self.assertEqual(updater.sampling_burst_steps, 3)
         # Telemetry reports culled and penalized ids and MLH prediction error = 1.0.
-        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([0, 1]))
+        np.testing.assert_array_equal(
+            telemetry["absent_attended_percept_removed_ids"], np.array([0, 1])
+        )
         np.testing.assert_array_equal(telemetry["removed_ids"], np.array([0, 1]))
-        np.testing.assert_array_equal(telemetry["null_penalized_ids"], np.array([2]))
+        np.testing.assert_array_equal(
+            telemetry["absent_attended_percept_penalized_ids"], np.array([2])
+        )
         self.assertEqual(len(telemetry["added_ids"]), 0)
         self.assertAlmostEqual(
             telemetry["displacer_telemetry"]["mlh_prediction_error"], 1.0
@@ -1152,7 +1158,7 @@ class BurstSamplingNullObservationTest(TestCase):
     ) -> None:
         updater, _ = self._make_updater(
             include_telemetry=False,
-            null_observation_penalty=5.0,
+            absent_attended_percept_penalty=5.0,
             max_match_distance=0.01,
         )
         hyps = Hypotheses(
@@ -1174,7 +1180,7 @@ class BurstSamplingNullObservationTest(TestCase):
             return_value=np.array([0.015, 0.006, 0.009])
         )
 
-        updated, telemetry = updater.process_null_observation(
+        updated, telemetry = updater.process_absent_attended_percept(
             hyps, "obj0", "patch", cull_distance=0.005
         )
 
@@ -1183,8 +1189,12 @@ class BurstSamplingNullObservationTest(TestCase):
         self.assertEqual(updated.count, 3)
         np.testing.assert_allclose(updated.evidence, np.array([10.0, 5.0, 7.0]))
         self.assertAlmostEqual(telemetry["mlh_prediction_error"], 0.0)
-        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([]))
-        np.testing.assert_array_equal(telemetry["null_penalized_ids"], np.array([1, 2]))
+        np.testing.assert_array_equal(
+            telemetry["absent_attended_percept_removed_ids"], np.array([])
+        )
+        np.testing.assert_array_equal(
+            telemetry["absent_attended_percept_penalized_ids"], np.array([1, 2])
+        )
 
     def test_all_hypotheses_culled_produces_empty_and_allows_later_burst(self) -> None:
         updater, _ = self._make_updater(max_match_distance=0.01)
@@ -1204,7 +1214,7 @@ class BurstSamplingNullObservationTest(TestCase):
             return_value=np.array([0.001, 0.004])
         )
 
-        updated, telemetry = updater.process_null_observation(
+        updated, telemetry = updater.process_absent_attended_percept(
             hyps, "obj0", "patch", cull_distance=0.005
         )
 
@@ -1227,14 +1237,16 @@ class BurstSamplingNullObservationTest(TestCase):
             poses=np.eye(3).reshape(1, 3, 3),
             possible=np.array([False]),
         )
-        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+        updated, telemetry = updater.process_absent_attended_percept(
+            hyps, "obj0", "patch"
+        )
         self.assertIsNone(updated)
         self.assertEqual(telemetry, {})
 
     def test_default_cull_radius_is_2_5mm_and_clamped_slopes_stay_fixed(self) -> None:
         updater, _ = self._make_updater(
             include_telemetry=False,
-            null_observation_penalty=5.0,
+            absent_attended_percept_penalty=5.0,
             max_match_distance=0.01,
         )
         # 4 hypotheses:
@@ -1250,7 +1262,7 @@ class BurstSamplingNullObservationTest(TestCase):
         )
         tracker = EvidenceSlopeTracker(window_size=10, min_age=5)
         tracker.add_hyp(4)
-        # Build a clean slope of +1.0/step before the null step
+        # Build a clean slope of +1.0/step before the absent-attended-percept step
         for ev in [8.0, 9.0, 10.0]:
             tracker.update(np.full(4, ev), num_channels=1)
         updater.evidence_slope_trackers["obj0"] = tracker
@@ -1261,12 +1273,16 @@ class BurstSamplingNullObservationTest(TestCase):
             return_value=np.array([0.0025, 0.004, 0.00625, 0.020])
         )
 
-        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+        updated, telemetry = updater.process_absent_attended_percept(
+            hyps, "obj0", "patch"
+        )
 
         assert updated is not None
         assert telemetry is not None
         self.assertEqual(updated.count, 3)
-        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([0]))
+        np.testing.assert_array_equal(
+            telemetry["absent_attended_percept_removed_ids"], np.array([0])
+        )
         np.testing.assert_allclose(updated.evidence, np.array([6.0, 7.5, 10.0]))
         # Clamped hypothesis (surviving index 2) keeps its exact +1.0 slope & age 3
         slopes = tracker.calculate_slopes()
@@ -1276,14 +1292,14 @@ class BurstSamplingNullObservationTest(TestCase):
         tracker.update(updated.evidence + 1.0, num_channels=1)
         self.assertAlmostEqual(tracker.calculate_slopes()[2], 1.0, places=6)
 
-    def test_null_observation_skips_slope_based_deletion(self) -> None:
+    def test_absent_attended_percept_skips_slope_based_deletion(self) -> None:
         updater, _ = self._make_updater(
             include_telemetry=False,
-            null_observation_penalty=5.0,
+            absent_attended_percept_penalty=5.0,
             max_match_distance=0.01,
         )
         # Clamped hypothesis with age >= min_age and slope < deletion_trigger_slope
-        # should NOT be slope-deleted during a null observation step.
+        # should NOT be slope-deleted during an absent-attended-percept step.
         hyps = Hypotheses(
             evidence=np.array([5.0, 5.0]),
             locations=np.zeros((2, 3)),
@@ -1302,11 +1318,15 @@ class BurstSamplingNullObservationTest(TestCase):
             return_value=np.array([0.050, 0.001])
         )
 
-        updated, telemetry = updater.process_null_observation(hyps, "obj0", "patch")
+        updated, telemetry = updater.process_absent_attended_percept(
+            hyps, "obj0", "patch"
+        )
 
         assert updated is not None
         assert telemetry is not None
         # Only hyp 1 (d=1mm <= 2.5mm) is culled; clamped hyp 0 survives despite 0 slope
         self.assertEqual(updated.count, 1)
-        np.testing.assert_array_equal(telemetry["null_removed_ids"], np.array([1]))
+        np.testing.assert_array_equal(
+            telemetry["absent_attended_percept_removed_ids"], np.array([1])
+        )
         np.testing.assert_allclose(updated.evidence, np.array([5.0]))

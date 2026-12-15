@@ -37,9 +37,9 @@ Generates four figures plus CSV summary tables in ``--output-dir``:
     condition clearly marked N/A).
 
 Usage:
-    .venv/bin/python tools/null_observation_demo/analyze_benchmark_results.py \
+    .venv/bin/python tools/absent_attended_percept_demo/analyze_benchmark_results.py \
         --results-dir /Users/nleadholm/tbp/results/null_obs_analysis \
-        --output-dir tools/null_observation_demo/output/v16_analysis
+        --output-dir tools/absent_attended_percept_demo/output/v16_analysis
 """
 
 from __future__ import annotations
@@ -180,10 +180,11 @@ def canonical_benchmark_name(raw_name: str) -> str:
     """Normalize W&B run names across conditions.
 
     Returns:
-        Canonical benchmark name with hash and ``_no_null_obs`` suffixes stripped.
+        Canonical benchmark name with hash and
+        ``_no_absent_attended_percept`` / ``_no_null_obs`` suffixes stripped.
     """
     name = re.sub(r"_[a-z0-9]{8}$", "", raw_name.strip())
-    return re.sub(r"_no_null_obs$", "", name)
+    return re.sub(r"_(?:no_absent_attended_percept|no_null_obs)$", "", name)
 
 
 def categorize_benchmark(name: str) -> str:
@@ -1061,7 +1062,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/null_observation_demo/output/v16_analysis"),
+        default=Path("tools/absent_attended_percept_demo/output/v16_analysis"),
         help="Directory where plots and summary CSVs will be saved.",
     )
     args = parser.parse_args()

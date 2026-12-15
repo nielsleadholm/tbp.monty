@@ -6,7 +6,7 @@ defaults:
   - /monty/learning_module: evidence_1lm_nn10
   - /monty/sensor_module: camera_dist_noise_raw1_salience_attention
   - /monty/connectivity: 1lm_1sm_attention
-  - /monty/attention_system: null_observations_no_goal_filter
+  - /monty/attention_system: absent_attended_percepts_no_goal_filter
   - /environment: mujoco_ycb_dist_agent_attention
   - /env_interface: eval_distinctobj_random
   - /env_interface/positioning_procedures_eval: getgoodview_viewfinder_patch

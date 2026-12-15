@@ -27,13 +27,13 @@ def is_location_only_step(percepts: Sequence[Message]) -> bool:
     return all(not p.process_features_in_lm for p in percepts if p.is_from_sm())
 
 
-def is_null_observation_step(percepts: Sequence[Message]) -> bool:
-    """Whether any sensor-module percept is a NullMessage.
+def is_absent_attended_percept_step(percepts: Sequence[Message]) -> bool:
+    """Whether any sensor-module percept is an AbsentAttendedPercept.
 
     Args:
         percepts: Sequence of Message objects.
 
     Returns:
-        True if any sensor-module percept is a NullMessage.
+        True if any sensor-module percept is an AbsentAttendedPercept.
     """
-    return any(p.is_null() for p in percepts if p.is_from_sm())
+    return any(p.is_absent_attended_percept() for p in percepts if p.is_from_sm())

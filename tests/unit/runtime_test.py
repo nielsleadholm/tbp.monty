@@ -13,9 +13,12 @@ from typing import Literal
 
 import numpy as np
 
-from tbp.monty.cmp import Message, NullMessage
+from tbp.monty.cmp import AbsentAttendedPercept, Message
 from tbp.monty.geometry import SurfacePoseVectors
-from tbp.monty.runtime import is_location_only_step, is_null_observation_step
+from tbp.monty.runtime import (
+    is_absent_attended_percept_step,
+    is_location_only_step,
+)
 
 
 def _message(
@@ -47,14 +50,16 @@ class IsLocationOnlyStepTest(unittest.TestCase):
         self.assertFalse(is_location_only_step([sm_with_features]))
 
 
-class IsNullObservationStepTest(unittest.TestCase):
-    def test_true_when_sm_percept_is_null_message(self) -> None:
-        null_msg = NullMessage(location=np.zeros(3), sender_id="patch")
-        self.assertTrue(is_null_observation_step([null_msg]))
-        self.assertFalse(is_location_only_step([null_msg]))
+class IsAbsentAttendedPerceptStepTest(unittest.TestCase):
+    def test_true_when_sm_percept_is_absent_attended_percept(self) -> None:
+        absent_percept = AbsentAttendedPercept(
+            location=np.zeros(3), sender_id="patch"
+        )
+        self.assertTrue(is_absent_attended_percept_step([absent_percept]))
+        self.assertFalse(is_location_only_step([absent_percept]))
 
     def test_false_for_regular_messages_and_empty(self) -> None:
         sm_msg = _message("SM", process_features_in_lm=True)
         lm_msg = _message("LM", process_features_in_lm=True)
-        self.assertFalse(is_null_observation_step([]))
-        self.assertFalse(is_null_observation_step([sm_msg, lm_msg]))
+        self.assertFalse(is_absent_attended_percept_step([]))
+        self.assertFalse(is_absent_attended_percept_step([sm_msg, lm_msg]))

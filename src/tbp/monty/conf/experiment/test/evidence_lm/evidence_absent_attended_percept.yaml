@@ -2,7 +2,7 @@
 
 defaults:
   - /monty: evidencegraph
-  - /monty/attention_system: null_observations
+  - /monty/attention_system: absent_attended_percepts
   - /monty/motor_system_config: distant_5
   - /monty/learning_module: evidence_1lm_nn10
   - /monty/sensor_module: camera_dist
@@ -52,7 +52,7 @@ experiment:
       learning_modules:
         learning_module_0:
           sample_offspring_on_goal: true
-          min_mlh_age_for_null: 0
+          min_mlh_age_for_absent_attended_percept: 0
           gsg:
             min_post_goal_success_steps: 2
     logging:

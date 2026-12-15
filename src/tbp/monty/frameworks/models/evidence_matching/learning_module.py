@@ -45,7 +45,10 @@ from tbp.monty.frameworks.utils.graph_matching_utils import (
     get_scaled_evidences,
 )
 from tbp.monty.geometry import OrientationMatrix, Rotation
-from tbp.monty.runtime import is_location_only_step, is_null_observation_step
+from tbp.monty.runtime import (
+    is_absent_attended_percept_step,
+    is_location_only_step,
+)
 
 __all__ = ["EvidenceGraphLM", "InvalidEvidenceThresholdConfig"]
 
@@ -262,7 +265,7 @@ class EvidenceGraphLM(GraphLM):
         offspring_location_sigma_outer: float = 0.0025,
         offspring_location_sigma_inner: float = 0.0005,
         offspring_dip_weight: float = 1.0,
-        min_mlh_age_for_null: int = 10,
+        min_mlh_age_for_absent_attended_percept: int = 10,
         *args,
         **kwargs,
     ) -> None:
@@ -301,7 +304,9 @@ class EvidenceGraphLM(GraphLM):
         self.use_multithreading = use_multithreading
         # --- Offspring Sampling Params ---
         self.sample_offspring_on_goal = sample_offspring_on_goal
-        self.min_mlh_age_for_null = min_mlh_age_for_null
+        self.min_mlh_age_for_absent_attended_percept = (
+            min_mlh_age_for_absent_attended_percept
+        )
         self.offspring_sampler = OffspringHypothesisSampler(
             num_offspring=num_offspring,
             rotation_sigma_outer_deg=offspring_rotation_sigma_outer_deg,
@@ -339,8 +344,9 @@ class EvidenceGraphLM(GraphLM):
         self.hypotheses_updater = hypotheses_updater_class(**hypotheses_updater_args)
         if isinstance(self.hypotheses_updater, DefaultHypothesesUpdater):
             logger.info(
-                "%s initialized with DefaultHypothesesUpdater; null-observation "
-                "matching requires BurstSamplingHypothesesUpdater.",
+                "%s initialized with DefaultHypothesesUpdater; "
+                "absent-attended-percept matching requires "
+                "BurstSamplingHypothesesUpdater.",
                 self.learning_module_id,
             )
         self.hypotheses_updater_telemetry: HypothesesUpdaterTelemetry = {}
@@ -351,7 +357,7 @@ class EvidenceGraphLM(GraphLM):
     def _init_EvidenceGraphLM(self) -> None:  # noqa: N802
         self.symmetry_evidence = 0
         self._hypotheses = {}
-        self._last_step_was_null = False
+        self._last_step_was_absent_attended_percept = False
 
         self.hypotheses_updater.reset()  # FIXME: move reset() logic to __init__()
 
@@ -385,14 +391,14 @@ class EvidenceGraphLM(GraphLM):
         percepts: Sequence[Message],
     ) -> None:
         """Update the possible matches given an observation."""
-        if is_null_observation_step(percepts):
-            self._null_observation_step(ctx, percepts)
+        if is_absent_attended_percept_step(percepts):
+            self._absent_attended_percept_step(ctx, percepts)
             return
         if is_location_only_step(percepts):
             self._displace_hypotheses(percepts)
             return
 
-        self._last_step_was_null = False
+        self._last_step_was_absent_attended_percept = False
         first_movement_detected = self._agent_moved_since_reset()
         buffer_data = self._add_displacements(percepts)
         self.buffer.append(buffer_data)
@@ -420,7 +426,7 @@ class EvidenceGraphLM(GraphLM):
         stats = self.collect_stats_to_save()
         self.buffer.update_stats(stats, append=self.has_detailed_logger)
         self.buffer.update_stats(
-            {"null_observation_steps": False}, update_time=False, append=True
+            {"absent_attended_percept_steps": False}, update_time=False, append=True
         )
 
     def _current_mlh_age(self) -> int | None:
@@ -443,45 +449,51 @@ class EvidenceGraphLM(GraphLM):
     def propose_region(self) -> AttentionRegion:
         """Return a Gaussian-like attention region around proposed goals.
 
-        Only tags the region ``top_down=True`` (enabling null observations on
-        missed goals) once the current MLH has reached ``min_mlh_age_for_null``
-        steps of age, or when hypothesis ages are not tracked (e.g. non-burst
-        updaters).
+        Only tags the region ``top_down=True`` (enabling absent attended percepts
+        on missed goals) once the current MLH has reached
+        ``min_mlh_age_for_absent_attended_percept`` steps of age, or when
+        hypothesis ages are not tracked (e.g. non-burst updaters).
         """
         if not self._goals:
             return AttentionRegion.empty()
         mlh_age = self._current_mlh_age()
-        allow_top_down = mlh_age is None or mlh_age >= self.min_mlh_age_for_null
+        allow_top_down = (
+            mlh_age is None or mlh_age >= self.min_mlh_age_for_absent_attended_percept
+        )
         return AttentionRegion.gaussian_like(
             locations=np.array([goal.location for goal in self._goals]),
             weight=AttentionRegion.MAX_WEIGHT,
             top_down=allow_top_down,
         )
 
-    def _null_observation_step(
+    def _absent_attended_percept_step(
         self,
         ctx: RuntimeContext,
         percepts: Sequence[Message],
     ) -> None:
-        """Process a null observation (missed top-down attention expectation).
+        """Process an absent attended percept (missed top-down expectation).
 
-        Displaces existing hypotheses to the attended null location and penalizes
+        Displaces existing hypotheses to the attended location and penalizes
         those within ``max_match_distance`` linearly by their nearness to a stored
-        surface node, leaving all other hypotheses clamped. Appends the null
+        surface node, leaving all other hypotheses clamped. Appends the attended
         location to the buffer with ``on_object=False`` and no features so path
-        integration stays consistent without ever learning null locations into
+        integration stays consistent without ever learning absent locations into
         graphs.
         """
-        self._last_step_was_null = True
+        self._last_step_was_absent_attended_percept = True
         first_movement_detected = self._agent_moved_since_reset()
         buffer_data = self._add_displacements(percepts)
         self.buffer.append(buffer_data)
         self.buffer.append_input_percepts(percepts)
 
-        null_percepts = [p for p in percepts if p.is_from_sm() and p.is_null()]
-        if first_movement_detected and null_percepts:
+        absent_percepts = [
+            p for p in percepts if p.is_from_sm() and p.is_absent_attended_percept()
+        ]
+        if first_movement_detected and absent_percepts:
             displacement = self.buffer.current_displacement()
-            self._update_possible_matches_for_null(displacement, null_percepts)
+            self._update_possible_matches_for_absent_attended_percept(
+                displacement, absent_percepts
+            )
 
         if len(self.get_possible_matches()) == 0:
             self.set_individual_ts(terminal_state="no_match")
@@ -494,7 +506,7 @@ class EvidenceGraphLM(GraphLM):
         stats = self.collect_stats_to_save()
         self.buffer.update_stats(stats, append=self.has_detailed_logger)
         self.buffer.update_stats(
-            {"null_observation_steps": True}, update_time=False, append=True
+            {"absent_attended_percept_steps": True}, update_time=False, append=True
         )
 
     def _sample_offspring_hypotheses(
@@ -508,7 +520,7 @@ class EvidenceGraphLM(GraphLM):
         in a Difference-of-Gaussians halo around the MLH in both SO(3) rotation and
         3D object location, initialized with evidence one optimal observation below
         the MLH so they remain competitive if the MLH itself is slightly misaligned
-        and gets penalized by a subsequent null observation.
+        and gets penalized by a subsequent absent attended percept.
 
         Args:
             ctx: Runtime context providing the RNG.
@@ -528,7 +540,7 @@ class EvidenceGraphLM(GraphLM):
             p.sender_id
             for p in percepts
             if p.process_features_in_lm
-            and not p.is_null()
+            and not p.is_absent_attended_percept()
             and p.sender_id in stored_channels
         }
         num_channels = max(len(usable_channels), 1)
@@ -583,7 +595,7 @@ class EvidenceGraphLM(GraphLM):
         percepts: Sequence[Message],
     ) -> None:
         """Step without trying to recognize object (updating possible matches)."""
-        if is_null_observation_step(percepts) or is_location_only_step(percepts):
+        if is_absent_attended_percept_step(percepts) or is_location_only_step(percepts):
             self._displace_hypotheses(percepts)
             return
 
@@ -666,13 +678,13 @@ class EvidenceGraphLM(GraphLM):
         if (
             self.buffer.get_num_observations_on_object() < 1
             or not self.buffer.get_last_obs_processed()
-            or self._last_step_was_null
+            or self._last_step_was_absent_attended_percept
         ):
             # We don't want the LM to vote if it hasn't gotten input yet (can happen
             # with multiple LMs if some start off the object), if it didn't perform
             # an evidence update on this step (it didn't receive new input so it
-            # doesn't have anything new to communicate), or if the last step was a
-            # null observation (no new sensed pose to anchor a vote).
+            # doesn't have anything new to communicate), or if the last step was an
+            # absent attended percept (no new sensed pose to anchor a vote).
             vote = None
         else:
             # Get pose of first sensor stored in buffer.
@@ -1079,26 +1091,29 @@ class EvidenceGraphLM(GraphLM):
             self.previous_mlh = self.current_mlh
             self.current_mlh = self._calculate_most_likely_hypothesis()
 
-    def _update_possible_matches_for_null(
+    def _update_possible_matches_for_absent_attended_percept(
         self,
         displacement: npt.NDArray[np.float64] | None,
-        null_percepts: Sequence[Message],
+        absent_percepts: Sequence[Message],
     ) -> None:
-        """Update hypotheses across all known graphs for a null observation.
+        """Update hypotheses across all known graphs for an absent attended percept.
 
         Does not enter ``self.hypotheses_updater`` as a context manager so that
-        burst-sampling step counts are not consumed on null steps.
+        burst-sampling step counts are not consumed on absent-attended-percept
+        steps.
         """
         thread_list = []
         for graph_id in self.get_all_known_object_ids():
             if self.use_multithreading:
                 t = threading.Thread(
-                    target=self._update_evidence_for_null,
-                    args=(displacement, null_percepts, graph_id),
+                    target=self._update_evidence_for_absent_attended_percept,
+                    args=(displacement, absent_percepts, graph_id),
                 )
                 thread_list.append(t)
             else:
-                self._update_evidence_for_null(displacement, null_percepts, graph_id)
+                self._update_evidence_for_absent_attended_percept(
+                    displacement, absent_percepts, graph_id
+                )
         if self.use_multithreading:
             for thread in thread_list:
                 thread.start()
@@ -1109,13 +1124,13 @@ class EvidenceGraphLM(GraphLM):
         self.previous_mlh = self.current_mlh
         self.current_mlh = self._calculate_most_likely_hypothesis()
 
-    def _update_evidence_for_null(
+    def _update_evidence_for_absent_attended_percept(
         self,
         displacement: npt.NDArray[np.float64] | None,
-        null_percepts: Sequence[Message],
+        absent_percepts: Sequence[Message],
         graph_id: str,
     ) -> None:
-        """Displace and prune hypotheses for one graph on a null observation."""
+        """Displace and prune hypotheses for one graph on an absent attended percept."""
         if graph_id not in self._hypotheses:
             self._hypotheses[graph_id] = Hypotheses.empty()
 
@@ -1123,14 +1138,16 @@ class EvidenceGraphLM(GraphLM):
             self._hypotheses[graph_id], displacement, graph_id
         )
 
-        for null_msg in null_percepts:
-            voxel_size = getattr(null_msg, "info", {}).get("voxel_size")
+        for absent_percept in absent_percepts:
+            voxel_size = getattr(absent_percept, "info", {}).get("voxel_size")
             cull_distance = float(voxel_size) / 2.0 if voxel_size is not None else None
-            updated, telemetry = self.hypotheses_updater.process_null_observation(
-                hypotheses=self._hypotheses[graph_id],
-                graph_id=graph_id,
-                input_channel=null_msg.sender_id,
-                cull_distance=cull_distance,
+            updated, telemetry = (
+                self.hypotheses_updater.process_absent_attended_percept(
+                    hypotheses=self._hypotheses[graph_id],
+                    graph_id=graph_id,
+                    input_channel=absent_percept.sender_id,
+                    cull_distance=cull_distance,
+                )
             )
             if telemetry is not None:
                 self.hypotheses_updater_telemetry[graph_id] = telemetry

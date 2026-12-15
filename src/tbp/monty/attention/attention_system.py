@@ -16,14 +16,14 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from tbp.monty.attention.absent_attended_percept import (
+    AbsentAttendedPerceptPolicy,
+    DepthObservation,
+    NoopAbsentAttendedPerceptPolicy,
+)
 from tbp.monty.attention.decay import LinearWeightDecay, VoxelGridWeightDecay
 from tbp.monty.attention.goal_filter import GoalFilter, HardGoalFilter
 from tbp.monty.attention.merge import Union, VoxelGridMerge
-from tbp.monty.attention.null_observation import (
-    DepthObservation,
-    NoopNullObservationPolicy,
-    NullObservationPolicy,
-)
 from tbp.monty.attention.percept_filter import NoopPerceptFilter, PerceptFilter
 from tbp.monty.attention.telemetry import (
     AttentionSystemTelemetry,
@@ -91,7 +91,7 @@ class DefaultAttentionSystem(AttentionSystem):
     _merge: VoxelGridMerge
     _goal_filter: GoalFilter
     _percept_filter: PerceptFilter
-    _null_policy: NullObservationPolicy
+    _absent_attended_percept_policy: AbsentAttendedPerceptPolicy
     _grid: VoxelGrid
 
     def __init__(
@@ -102,7 +102,7 @@ class DefaultAttentionSystem(AttentionSystem):
         merge: VoxelGridMerge | None = None,
         goal_filter: GoalFilter | None = None,
         percept_filter: PerceptFilter | None = None,
-        null_observation_policy: NullObservationPolicy | None = None,
+        absent_attended_percept_policy: AbsentAttendedPerceptPolicy | None = None,
         telemetry: AttentionSystemTelemetry | None = None,
     ) -> None:
         self._voxel_size = voxel_size
@@ -113,10 +113,10 @@ class DefaultAttentionSystem(AttentionSystem):
         self._percept_filter = (
             NoopPerceptFilter() if percept_filter is None else percept_filter
         )
-        self._null_policy = (
-            NoopNullObservationPolicy()
-            if null_observation_policy is None
-            else null_observation_policy
+        self._absent_attended_percept_policy = (
+            NoopAbsentAttendedPerceptPolicy()
+            if absent_attended_percept_policy is None
+            else absent_attended_percept_policy
         )
         self._grid = VoxelGrid.empty(self._voxel_size)
         self._telemetry = (
@@ -156,16 +156,16 @@ class DefaultAttentionSystem(AttentionSystem):
     ) -> list[Message | None]:
         """Evaluate top-down expectations and filter sensory percepts.
 
-        If the null observation policy triggers (an active top-down expectation
-        was missed and not occluded), its NullMessages are returned directly.
-        Otherwise, the percept filter is applied.
+        If the absent attended percept policy triggers (an active top-down
+        expectation was missed and not occluded), its AbsentAttendedPercepts are
+        returned directly. Otherwise, the percept filter is applied.
 
         Args:
             percepts: Raw sensor-module percepts for the current step (may include
                 ``None`` entries from non-CMP sensor modules like view_finder).
             sensor_positions: Optional mapping from sensor module ID to its 3D
-                world position, used for fallback occlusion checks in the null
-                policy when no depth observations are supplied.
+                world position, used for fallback occlusion checks in the absent
+                attended percept policy when no depth observations are supplied.
             depth_observations: Optional sequence of full receptive-field depth
                 observations (e.g. from ``DepthAttentionSM``), used directly for
                 top-down visibility and occlusion checks.
@@ -173,15 +173,15 @@ class DefaultAttentionSystem(AttentionSystem):
         Returns:
             Percepts to deliver to the learning modules, preserving index alignment.
         """
-        nulls = self._null_policy(
+        absent_percepts = self._absent_attended_percept_policy(
             self._grid,
             percepts,
             telemetry=self._telemetry,
             sensor_positions=sensor_positions,
             depth_observations=depth_observations,
         )
-        if nulls is not None:
-            return nulls
+        if absent_percepts is not None:
+            return absent_percepts
         filtered = self._percept_filter(self._grid, percepts)
         filtered_sender_ids = [
             after.sender_id

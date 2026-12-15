@@ -40,7 +40,10 @@ from tbp.monty.frameworks.utils.spatial_arithmetics import (
 )
 from tbp.monty.geometry import OrientationMatrix, Rotation, SurfacePoseVectors
 from tbp.monty.memento import Memento
-from tbp.monty.runtime import is_location_only_step, is_null_observation_step
+from tbp.monty.runtime import (
+    is_absent_attended_percept_step,
+    is_location_only_step,
+)
 from tbp.monty.telemetry.schemas import TelemetryEvent
 
 __all__ = ["GraphLM", "GraphMemory", "MontyForGraphMatching"]
@@ -178,7 +181,7 @@ class MontyForGraphMatching(MontyBase):
                 self.learning_modules[i].add_lm_processing_to_buffer_stats(
                     lm_processed=(
                         not is_location_only_step(sensory_inputs)
-                        or is_null_observation_step(sensory_inputs)
+                        or is_absent_attended_percept_step(sensory_inputs)
                     )
                 )
             else:
@@ -355,9 +358,9 @@ class MontyForGraphMatching(MontyBase):
         changing this
         TODO: Add unit tests for this
         """
-        if is_null_observation_step(sensory_inputs):
-            lm.stepwise_target_object = "null_observation"
-            logger.debug("Stepwise target: null_observation")
+        if is_absent_attended_percept_step(sensory_inputs):
+            lm.stepwise_target_object = "absent_attended_percept"
+            logger.debug("Stepwise target: absent_attended_percept")
             lm.stepwise_targets_list.append(lm.stepwise_target_object)
             return
 

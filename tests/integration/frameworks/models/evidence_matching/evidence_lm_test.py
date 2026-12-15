@@ -63,8 +63,8 @@ class EvidenceLMTest(BaseGraphTest):
             self.five_lm_bounded = hydra_config("five_lm_bounded")
             self.noise_mixin_cfg = hydra_config("noise_mixin")
             self.noisy_sensor_cfg = hydra_config("noisy_sensor")
-            self.evidence_null_observation_cfg = hydra_config(
-                "evidence_null_observation"
+            self.evidence_absent_attended_percept_cfg = hydra_config(
+                "evidence_absent_attended_percept"
             )
 
     def tearDown(self) -> None:
@@ -594,20 +594,22 @@ class EvidenceLMTest(BaseGraphTest):
                 "Is noise being applied correctly?",
             )
 
-    def test_null_observation_from_top_down_attention(self) -> None:
-        """Test end-to-end null observation processing with MuJoCo distant agent.
+    def test_absent_attended_percept_from_top_down_attention(self) -> None:
+        """Test end-to-end absent attended percept processing with MuJoCo distant agent.
 
         Verifies:
         1. Full train+eval run with DefaultAttentionSystem +
-           TopDownNullObservationPolicy + EvidenceGoalGenerator + JumpToGoal
-           delivers at least one NullMessage to the LM, counts it in
-           matching_steps, and never stores null locations in learned graphs.
+           TopDownAbsentAttendedPerceptPolicy + EvidenceGoalGenerator + JumpToGoal
+           delivers at least one AbsentAttendedPercept to the LM, counts it in
+           matching_steps, and never stores absent locations in learned graphs.
         2. When a top-down goal jumps off the object into empty space, the LM
-           processes the resulting NullMessage and JumpToGoal undoes the jump on
-           the very same step.
+           processes the resulting AbsentAttendedPercept and JumpToGoal undoes
+           the jump on the very same step.
         """
-        exp = instantiate_experiment(self.evidence_null_observation_cfg.experiment)
-        total_null_steps = 0
+        exp = instantiate_experiment(
+            self.evidence_absent_attended_percept_cfg.experiment
+        )
+        total_absent_steps = 0
         total_hits = 0
         total_misses = 0
 
@@ -615,28 +617,28 @@ class EvidenceLMTest(BaseGraphTest):
             orig_post_episode = exp.post_episode
 
             def record_episode() -> None:
-                nonlocal total_null_steps, total_hits, total_misses
+                nonlocal total_absent_steps, total_hits, total_misses
                 lm = exp.model.learning_modules[0]
                 tel = exp.model._attention_system.state_dict()["telemetry"]
-                for event in tel["null_observations"]:
+                for event in tel["absent_attended_percepts"]:
                     if event["hit"]:
                         total_hits += 1
                     else:
                         total_misses += 1
 
-                null_flags = lm.buffer.stats["null_observation_steps"]
-                total_null_steps += sum(null_flags)
+                absent_flags = lm.buffer.stats["absent_attended_percept_steps"]
+                total_absent_steps += sum(absent_flags)
                 lm_processed = lm.buffer.stats["lm_processed_steps"]
-                null_percept_locs = [
+                absent_percept_locs = [
                     p[0].location
                     for p in lm.buffer.input_percepts
-                    if any(m.is_null() for m in p)
+                    if any(m.is_absent_attended_percept() for m in p)
                 ]
-                self.assertEqual(sum(null_flags), len(null_percept_locs))
-                if null_percept_locs:
+                self.assertEqual(sum(absent_flags), len(absent_percept_locs))
+                if absent_percept_locs:
                     self.assertEqual(
                         len(lm.buffer.get_all_locations_on_object()),
-                        len(lm.buffer.locations) - len(null_percept_locs),
+                        len(lm.buffer.locations) - len(absent_percept_locs),
                     )
                     self.assertGreaterEqual(
                         sum(lm_processed),
@@ -647,9 +649,9 @@ class EvidenceLMTest(BaseGraphTest):
                         and lm.detected_object is not None
                     ):
                         on_obj_locs = lm.buffer.get_all_locations_on_object()
-                        for nloc in null_percept_locs:
+                        for aloc in absent_percept_locs:
                             self.assertFalse(
-                                np.any(np.all(np.isclose(on_obj_locs, nloc), axis=1))
+                                np.any(np.all(np.isclose(on_obj_locs, aloc), axis=1))
                             )
                 orig_post_episode()
 
@@ -665,8 +667,8 @@ class EvidenceLMTest(BaseGraphTest):
 
             # Explicitly test an off-object JumpToGoal into the void:
             # Step 0 on object -> inject an off-object top-down goal -> Step 1 lands
-            # in the void -> LM processes NullMessage AND JumpToGoal undoes on the
-            # same step.
+            # in the void -> LM processes AbsentAttendedPercept AND JumpToGoal
+            # undoes on the same step.
             exp.experiment_mode = ExperimentMode.EVAL
             exp.model.set_experiment_mode(exp.experiment_mode)
             exp.pre_epoch()
@@ -712,19 +714,22 @@ class EvidenceLMTest(BaseGraphTest):
             obs_void, prop_void = exp.env_interface.step(jump_actions)
             undo_actions = exp.model.step(ctx, obs_void, prop_void)
 
-            # Raw percept is off-object, attended percept is a NullMessage at the
-            # center (highest-weight) voxel of the 27-voxel cube.
+            # Raw percept is off-object, attended percept is an
+            # AbsentAttendedPercept at the center (highest-weight) voxel of the
+            # 27-voxel cube.
             self.assertFalse(exp.model.sensor_module_outputs[0].get_on_object())
-            null_msg = exp.model._attended_percepts[0]
-            self.assertTrue(null_msg.is_null())
-            self.assertAlmostEqual(null_msg.info["weight"], 1.0)
-            # LM processed the null observation on this step and excluded its
-            # location from on-object locations.
-            self.assertTrue(lm.buffer.stats["null_observation_steps"][-1])
+            absent_percept = exp.model._attended_percepts[0]
+            self.assertTrue(absent_percept.is_absent_attended_percept())
+            self.assertAlmostEqual(absent_percept.info["weight"], 1.0)
+            # LM processed the absent attended percept on this step and excluded
+            # its location from on-object locations.
+            self.assertTrue(lm.buffer.stats["absent_attended_percept_steps"][-1])
             self.assertTrue(lm.buffer.stats["lm_processed_steps"][-1])
             on_obj_locs = lm.buffer.get_all_locations_on_object()
             self.assertFalse(
-                np.any(np.all(np.isclose(on_obj_locs, null_msg.location), axis=1))
+                np.any(
+                    np.all(np.isclose(on_obj_locs, absent_percept.location), axis=1)
+                )
             )
             # JumpToGoal undid the jump on the very same step!
             self.assertTrue(
@@ -735,4 +740,6 @@ class EvidenceLMTest(BaseGraphTest):
             obs_back, prop_back = exp.env_interface.step(undo_actions)
             exp.model.step(ctx, obs_back, prop_back)
             self.assertTrue(exp.model.sensor_module_outputs[0].get_on_object())
-            self.assertFalse(exp.model._attended_percepts[0].is_null())
+            self.assertFalse(
+                exp.model._attended_percepts[0].is_absent_attended_percept()
+            )
