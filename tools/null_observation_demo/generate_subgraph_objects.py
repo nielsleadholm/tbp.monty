@@ -54,12 +54,13 @@ from tbp.monty.simulators.mujoco.simulator import MuJoCoSimulator
 # Geometric parameters (SI meters)
 # ---------------------------------------------------------------------------
 
-# Pair 1: vertical_bar & letter_i (~3.1 cm tall full 'i')
-STEM_RADIUS = 0.0038  # 7.6 mm diameter
-STEM_Y_BOT_CENTER = -0.0108  # bottom hemisphere center -> min y = -0.0146
-STEM_Y_TOP_CENTER = -0.0018  # top hemisphere center    -> max y = +0.0020
+# Pair 1: vertical_bar & letter_i (~4.8 cm tall full 'i', 3.3 cm stem)
+STEM_RADIUS = 0.0038  # 7.6 mm diameter (unchanged width)
+STEM_Y_BOT_CENTER = -0.0198  # bottom hemisphere center -> min y = -0.0236
+STEM_Y_TOP_CENTER = 0.0058  # top hemisphere center    -> max y = +0.0096
+# Total stem length = 3.32 cm (2x original 1.66 cm)
 DOT_RADIUS = 0.0038  # 7.6 mm diameter
-DOT_Y_CENTER = 0.0126  # spans y in [+0.0088, +0.0164]
+DOT_Y_CENTER = 0.0202  # spans y in [+0.0164, +0.0240]
 # Surface-to-surface gap = 6.8 mm (> 5 mm voxel);
 # stem top to dot center = 10.6 mm (> 10 mm max_match_distance).
 
@@ -69,7 +70,7 @@ BODY_HEIGHT = 0.100  # 10.0 cm tall, y in [-0.050, +0.050]
 BODY_FILLET_R = 0.004  # 4 mm smooth rim fillet
 HANDLE_ATTACH_X = BODY_RADIUS - 0.004
 HANDLE_MAJOR_R = 0.032
-HANDLE_TUBE_R = 0.0085
+HANDLE_TUBE_R = 0.0060  # ~30% thinner than original 0.0085 m (12 mm vs 17 mm)
 
 # UV strip partitioning: shared body/stem in [0, U_MAIN_MAX],
 # extra component (handle/dot) in [U_EXTRA_MIN, U_EXTRA_MAX].
@@ -284,7 +285,7 @@ def _build_capsule_mesh(
     *,
     n_theta: int = 48,
     n_hemi: int = 12,
-    n_cyl: int = 14,
+    n_cyl: int = 28,
     u_min: float = 0.0,
     u_max: float = U_MAIN_MAX,
     base_idx: int = 1,
@@ -564,16 +565,12 @@ def generate_subgraph_objects(output_dir: Path) -> Path:
         y_bot_center=STEM_Y_BOT_CENTER,
         y_top_center=STEM_Y_TOP_CENTER,
     )
-    bar_dir = output_dir / "vertical_bar"
-    _write_obj_and_assets(bar_dir, stem_v, stem_n, stem_uv, stem_f)
-    _generate_marble_texture(bar_dir / "texture_map.png", seed=101, spots=i_spots)
-
     dot_v, dot_n, dot_uv, dot_f = _build_sphere_mesh(
         radius=DOT_RADIUS,
         y_center=DOT_Y_CENTER,
         base_idx=len(stem_v) + 1,
     )
-    i_dir = output_dir / "letter_i"
+    i_dir = output_dir / "a_letter_i"
     _write_obj_and_assets(
         i_dir,
         stem_v + dot_v,
@@ -583,7 +580,11 @@ def generate_subgraph_objects(output_dir: Path) -> Path:
     )
     _generate_marble_texture(i_dir / "texture_map.png", seed=101, spots=i_spots)
 
-    # --- Pair 2: cup & mug (10.0 cm tall) ---
+    bar_dir = output_dir / "b_vertical_bar"
+    _write_obj_and_assets(bar_dir, stem_v, stem_n, stem_uv, stem_f)
+    _generate_marble_texture(bar_dir / "texture_map.png", seed=101, spots=i_spots)
+
+    # --- Pair 2: c_mug & d_cup (10.0 cm tall) ---
     mug_spots = [
         (1.35, 0.58, 0.45, 0.17, +2.2),
         (1.90, 0.36, 0.45, 0.17, -2.2),
@@ -597,17 +598,13 @@ def generate_subgraph_objects(output_dir: Path) -> Path:
         height=BODY_HEIGHT,
         fillet_r=BODY_FILLET_R,
     )
-    cup_dir = output_dir / "cup"
-    _write_obj_and_assets(cup_dir, body_v, body_n, body_uv, body_f)
-    _generate_marble_texture(cup_dir / "texture_map.png", seed=42, spots=mug_spots)
-
     hdl_v, hdl_n, hdl_uv, hdl_f = _build_handle_mesh(
         attach_x=HANDLE_ATTACH_X,
         major_r=HANDLE_MAJOR_R,
         tube_r=HANDLE_TUBE_R,
         base_idx=len(body_v) + 1,
     )
-    mug_dir = output_dir / "mug"
+    mug_dir = output_dir / "c_mug"
     _write_obj_and_assets(
         mug_dir,
         body_v + hdl_v,
@@ -617,16 +614,20 @@ def generate_subgraph_objects(output_dir: Path) -> Path:
     )
     _generate_marble_texture(mug_dir / "texture_map.png", seed=42, spots=mug_spots)
 
+    cup_dir = output_dir / "d_cup"
+    _write_obj_and_assets(cup_dir, body_v, body_n, body_uv, body_f)
+    _generate_marble_texture(cup_dir / "texture_map.png", seed=42, spots=mug_spots)
+
     return output_dir
 
 
 def render_preview(dataset_dir: Path, preview_path: Path) -> None:
     """Render all four objects in MuJoCo from two angles for visual verification."""
     specs = [
-        ("vertical_bar", (0.0, 1.5, 0.065), 1.5, "vertical_bar (~1.7 cm stem)"),
-        ("letter_i", (0.0, 1.5, 0.065), 1.5, "letter_i (~3.1 cm full 'i')"),
-        ("cup", (0.015, 1.515, 0.22), 1.3, "cup (10.0 cm body)"),
-        ("mug", (0.015, 1.515, 0.22), 1.3, "mug (10.0 cm body + handle)"),
+        ("a_letter_i", (0.0, 1.5, 0.095), 1.5, "a_letter_i (~4.8 cm full 'i')"),
+        ("b_vertical_bar", (0.0, 1.5, 0.095), 1.5, "b_vertical_bar (~3.3 cm stem)"),
+        ("c_mug", (0.015, 1.515, 0.22), 1.3, "c_mug (10.0 cm + thin handle)"),
+        ("d_cup", (0.015, 1.515, 0.22), 1.3, "d_cup (10.0 cm body)"),
     ]
     yaws = [-25.0, 135.0]
     fig, axes = plt.subplots(2, 4, figsize=(14, 7.2), dpi=140)
@@ -708,7 +709,7 @@ def main() -> None:
 
     out_dir = generate_subgraph_objects(args.output_dir.expanduser())
     print(f"Generated subgraph_objects dataset at: {out_dir}")
-    for name in ("vertical_bar", "letter_i", "cup", "mug"):
+    for name in ("a_letter_i", "b_vertical_bar", "c_mug", "d_cup"):
         lines = (out_dir / name / "textured.obj").read_text().splitlines()
         n_v = sum(1 for line in lines if line.startswith("v "))
         n_f = sum(1 for line in lines if line.startswith("f "))

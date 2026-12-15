@@ -24,6 +24,11 @@ experiment:
     supervised_lm_ids: []
     python_log_level: INFO
     monty_config:
+      motor_system_config:
+        policy_selector:
+          policy:
+            action_sampler:
+              translation_distance: 0.0015
       learning_modules:
         learning_module_0:
           sample_offspring_on_goal: true

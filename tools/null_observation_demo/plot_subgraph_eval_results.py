@@ -43,12 +43,12 @@ TBP_GREEN = "#008e42"
 TBP_GREY = "#7f8c8d"
 
 PAIRS = {
-    "vertical_bar": "letter_i",
-    "letter_i": "vertical_bar",
-    "cup": "mug",
-    "mug": "cup",
+    "a_letter_i": "b_vertical_bar",
+    "b_vertical_bar": "a_letter_i",
+    "c_mug": "d_cup",
+    "d_cup": "c_mug",
 }
-OBJECTS = ["vertical_bar", "letter_i", "cup", "mug"]
+OBJECTS = ["a_letter_i", "b_vertical_bar", "c_mug", "d_cup"]
 
 
 def _load_episode_curves(json_path: Path, target_ep_ids: set[int]) -> dict[int, dict]:
@@ -281,28 +281,28 @@ def plot_divergence(logs_dir: Path, output_path: Path) -> None:
     """Plot paired Control vs. Null-Observation evidence curves around null steps."""
     panels = [
         (
-            "Distant Agent — vertical_bar vs. letter_i",
+            "Distant Agent — b_vertical_bar vs. a_letter_i",
             "eval_subgraph_objects_dist_agent",
             "eval_subgraph_objects_dist_agent_no_null_obs",
-            "vertical_bar",
+            "b_vertical_bar",
         ),
         (
-            "Distant Agent — cup vs. mug",
+            "Distant Agent — d_cup vs. c_mug",
             "eval_subgraph_objects_dist_agent",
             "eval_subgraph_objects_dist_agent_no_null_obs",
-            "cup",
+            "d_cup",
         ),
         (
-            "Surface Agent — vertical_bar vs. letter_i",
+            "Surface Agent — b_vertical_bar vs. a_letter_i",
             "eval_subgraph_objects_surf_agent",
             "eval_subgraph_objects_surf_agent_no_null_obs",
-            "vertical_bar",
+            "b_vertical_bar",
         ),
         (
-            "Surface Agent — cup vs. mug",
+            "Surface Agent — d_cup vs. c_mug",
             "eval_subgraph_objects_surf_agent",
             "eval_subgraph_objects_surf_agent_no_null_obs",
-            "cup",
+            "d_cup",
         ),
     ]
 

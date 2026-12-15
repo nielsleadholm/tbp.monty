@@ -38,6 +38,11 @@ experiment:
         - _target_: tbp.monty.experiment.recognition_strategy.MaxTotalSteps
           max_total_steps: 2000
     monty_config:
+      motor_system_config:
+        policy_selector:
+          policy:
+            action_sampler:
+              translation_distance: 0.0015
       learning_modules:
         learning_module_0:
           graph_delta_thresholds:
