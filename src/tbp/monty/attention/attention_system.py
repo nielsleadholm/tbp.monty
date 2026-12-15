@@ -9,11 +9,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import ClassVar, Protocol
 
 import numpy as np
-import numpy.typing as npt
 import pandas as pd
 
 from tbp.monty.attention.absent_attended_percept import (
@@ -24,7 +23,6 @@ from tbp.monty.attention.absent_attended_percept import (
 from tbp.monty.attention.decay import LinearWeightDecay, VoxelGridWeightDecay
 from tbp.monty.attention.goal_filter import GoalFilter, HardGoalFilter
 from tbp.monty.attention.merge import Union, VoxelGridMerge
-from tbp.monty.attention.percept_filter import NoopPerceptFilter, PerceptFilter
 from tbp.monty.attention.telemetry import (
     AttentionSystemTelemetry,
     NoopAttentionSystemTelemetry,
@@ -48,7 +46,6 @@ class AttentionSystem(Protocol):
         self,
         percepts: Sequence[Message | None],
         *,
-        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,
         depth_observations: Sequence[DepthObservation] | None = None,
     ) -> list[Message | None]: ...
 
@@ -69,7 +66,6 @@ class NoopAttentionSystem(AttentionSystem):
         self,
         percepts: Sequence[Message | None],
         *,
-        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,  # noqa: ARG002
         depth_observations: Sequence[DepthObservation] | None = None,  # noqa: ARG002
     ) -> list[Message | None]:
         return list(percepts)
@@ -90,7 +86,6 @@ class DefaultAttentionSystem(AttentionSystem):
     _decay: VoxelGridWeightDecay
     _merge: VoxelGridMerge
     _goal_filter: GoalFilter
-    _percept_filter: PerceptFilter
     _absent_attended_percept_policy: AbsentAttendedPerceptPolicy
     _grid: VoxelGrid
 
@@ -101,7 +96,6 @@ class DefaultAttentionSystem(AttentionSystem):
         decay: VoxelGridWeightDecay | None = None,
         merge: VoxelGridMerge | None = None,
         goal_filter: GoalFilter | None = None,
-        percept_filter: PerceptFilter | None = None,
         absent_attended_percept_policy: AbsentAttendedPerceptPolicy | None = None,
         telemetry: AttentionSystemTelemetry | None = None,
     ) -> None:
@@ -110,9 +104,6 @@ class DefaultAttentionSystem(AttentionSystem):
         self._decay = LinearWeightDecay() if decay is None else decay
         self._merge = Union() if merge is None else merge
         self._goal_filter = HardGoalFilter() if goal_filter is None else goal_filter
-        self._percept_filter = (
-            NoopPerceptFilter() if percept_filter is None else percept_filter
-        )
         self._absent_attended_percept_policy = (
             NoopAbsentAttendedPerceptPolicy()
             if absent_attended_percept_policy is None
@@ -151,21 +142,17 @@ class DefaultAttentionSystem(AttentionSystem):
         self,
         percepts: Sequence[Message | None],
         *,
-        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,
         depth_observations: Sequence[DepthObservation] | None = None,
     ) -> list[Message | None]:
-        """Evaluate top-down expectations and filter sensory percepts.
+        """Evaluate top-down expectations and emit absent attended percepts on misses.
 
         If the absent attended percept policy triggers (an active top-down
         expectation was missed and not occluded), its AbsentAttendedPercepts are
-        returned directly. Otherwise, the percept filter is applied.
+        returned. Otherwise, the original percepts are returned unchanged.
 
         Args:
             percepts: Raw sensor-module percepts for the current step (may include
                 ``None`` entries from non-CMP sensor modules like view_finder).
-            sensor_positions: Optional mapping from sensor module ID to its 3D
-                world position, used for fallback occlusion checks in the absent
-                attended percept policy when no depth observations are supplied.
             depth_observations: Optional sequence of full receptive-field depth
                 observations (e.g. from ``DepthAttentionSM``), used directly for
                 top-down visibility and occlusion checks.
@@ -177,23 +164,9 @@ class DefaultAttentionSystem(AttentionSystem):
             self._grid,
             percepts,
             telemetry=self._telemetry,
-            sensor_positions=sensor_positions,
             depth_observations=depth_observations,
         )
-        if absent_percepts is not None:
-            return absent_percepts
-        filtered = self._percept_filter(self._grid, percepts)
-        filtered_sender_ids = [
-            after.sender_id
-            for before, after in zip(percepts, filtered, strict=True)
-            if before is not None
-            and after is not None
-            and before.process_features_in_lm
-            and not after.process_features_in_lm
-        ]
-        if filtered_sender_ids:
-            self._telemetry.percept_filtering(filtered_sender_ids)
-        return filtered
+        return list(percepts) if absent_percepts is None else absent_percepts
 
     def reset(self) -> None:
         self._grid = VoxelGrid.empty(self._voxel_size)

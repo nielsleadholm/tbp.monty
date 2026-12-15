@@ -8,7 +8,7 @@
 # https://opensource.org/licenses/MIT.
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -49,7 +49,6 @@ class AbsentAttendedPerceptPolicy(Protocol):
         voxel_grid: VoxelGrid,
         percepts: Sequence[Message | None],
         telemetry: AttentionSystemTelemetry | None = None,
-        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,
         depth_observations: Sequence[DepthObservation] | None = None,
     ) -> list[Message | None] | None: ...
 
@@ -62,7 +61,6 @@ class NoopAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
         voxel_grid: VoxelGrid,  # noqa: ARG002
         percepts: Sequence[Message | None],  # noqa: ARG002
         telemetry: AttentionSystemTelemetry | None = None,  # noqa: ARG002
-        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,  # noqa: ARG002
         depth_observations: Sequence[DepthObservation] | None = None,  # noqa: ARG002
     ) -> list[Message | None] | None:
         return None
@@ -88,8 +86,7 @@ class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
                emitted.
         - When ``depth_observations`` are not provided, falls back to checking
           on-object CMP SM percepts (``is_from_sm()``, ``get_on_object()``,
-          ``location is not None``) for voxel membership and viewing-corridor
-          occlusion using ``sensor_positions``.
+          ``location is not None``) for voxel membership (no occlusion check).
         - Clears the ``top_down`` tag on all evaluated top-down voxels
           regardless of hit, occlusion, or miss so each expectation is
           evaluated once.
@@ -195,53 +192,11 @@ class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
                 return True
         return False
 
-    @staticmethod
-    def _is_occluded_by_percepts(
-        target_center: npt.NDArray[np.float64],
-        voxel_size: float,
-        on_object_percepts: Sequence[Message],
-        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None,
-    ) -> bool:
-        """Fallback occlusion check using CMP on-object percept locations.
-
-        A foreground surface occludes the attended voxel when an on-object
-        percept lies strictly between its sensor and ``target_center``
-        (``0 < z_obs < d_goal - voxel_size``) and within ``1.5 * voxel_size``
-        perpendicularly of the sensor-to-target ray.
-
-        Returns:
-            True if the target voxel is occluded by a foreground surface.
-        """
-        if not sensor_positions or not on_object_percepts:
-            return False
-
-        corridor_radius = 1.5 * voxel_size
-        for percept in on_object_percepts:
-            cam_pos = sensor_positions.get(percept.sender_id)
-            if cam_pos is None or percept.location is None:
-                continue
-            cam = np.asarray(cam_pos, dtype=np.float64)
-            obs = np.asarray(percept.location, dtype=np.float64)
-            to_goal = target_center - cam
-            d_goal = float(np.linalg.norm(to_goal))
-            if d_goal <= voxel_size:
-                continue
-            ray_dir = to_goal / d_goal
-            to_obs = obs - cam
-            z_obs = float(np.dot(to_obs, ray_dir))
-            if not (0.0 < z_obs < d_goal - voxel_size):
-                continue
-            perp_dist = float(np.linalg.norm(to_obs - z_obs * ray_dir))
-            if perp_dist <= corridor_radius:
-                return True
-        return False
-
     def __call__(
         self,
         voxel_grid: VoxelGrid,
         percepts: Sequence[Message | None],
         telemetry: AttentionSystemTelemetry | None = None,
-        sensor_positions: Mapping[str, npt.NDArray[np.float64]] | None = None,
         depth_observations: Sequence[DepthObservation] | None = None,
     ) -> list[Message | None] | None:
         td = voxel_grid.top_down_voxels()
@@ -280,12 +235,7 @@ class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
                 hit = bool(voxel_grid.top_down_at_points(points).any())
             else:
                 hit = False
-            occluded = (not hit) and self._is_occluded_by_percepts(
-                target_center=center,
-                voxel_size=voxel_grid.voxel_size,
-                on_object_percepts=on_object_percepts,
-                sensor_positions=sensor_positions,
-            )
+            occluded = False
 
         if telemetry is not None:
             telemetry.absent_attended_percept(

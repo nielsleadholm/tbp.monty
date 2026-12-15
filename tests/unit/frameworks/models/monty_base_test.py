@@ -133,7 +133,7 @@ class MontyBasePrivateTest(unittest.TestCase):
         self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
 
         self.attention_system.attend.assert_called_once_with(
-            [raw_sm1, raw_sm2], sensor_positions=None, depth_observations=None
+            [raw_sm1, raw_sm2], depth_observations=None
         )
         # Raw SM outputs are preserved for the motor system.
         self.assertEqual(self.monty_base.sensor_module_outputs, [raw_sm1, raw_sm2])
@@ -274,10 +274,13 @@ class MontyBasePrivateTest(unittest.TestCase):
             sender_type="SM",
             process_features_in_lm=True,
         )
-        self.sm1.state = MagicMock()
-        self.sm1.state.position = np.array([0.0125, 0.0225, 0.0])
         self.sm1.step.return_value = fg_percept
         self.sm2.step.return_value = None
+        self.sm2.depth_observation.return_value = DepthObservation(
+            sensor_module_id="sm2",
+            points_3d=np.array([[0.0125, 0.0225, 0.030]]),
+            sensor_position=np.array([0.0125, 0.0225, 0.0]),
+        )
         self.monty_base._attention_system = attention
         self.monty_base.motor_system.motor_only_step = False
         self.monty_base.sm_to_lm_matrix = [[0], [], []]

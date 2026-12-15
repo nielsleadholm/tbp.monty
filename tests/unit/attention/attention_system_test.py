@@ -24,7 +24,6 @@ from tbp.monty.attention.attention_system import (
     DefaultAttentionSystem,
     NoopAttentionSystem,
 )
-from tbp.monty.attention.percept_filter import HardPerceptFilter
 from tbp.monty.attention.telemetry import DefaultAttentionSystemTelemetry
 from tbp.monty.attention.voxel_grid import VoxelGrid
 from tbp.monty.cmp import AbsentAttendedPercept, Goal, Message
@@ -300,7 +299,7 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         self.assertIn("telemetry", state)
         self.assertEqual(state["telemetry"], mock_telemetry.state_dict.return_value)
 
-    def test_attend_end_to_end_top_down_miss_and_hit_and_percept_filter(self) -> None:
+    def test_attend_end_to_end_top_down_miss_and_consumed_tag(self) -> None:
         def make_msg(loc: list[float], sender_id: str = "patch") -> Message:
             return Message(
                 location=np.array(loc, dtype=np.float64),
@@ -319,7 +318,6 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         telemetry = DefaultAttentionSystemTelemetry()
         system = DefaultAttentionSystem(
             voxel_size=0.01,
-            percept_filter=HardPerceptFilter(),
             absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
             telemetry=telemetry,
         )
@@ -344,13 +342,13 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         self.assertIsInstance(out[0], AbsentAttendedPercept)
         np.testing.assert_allclose(out[0].location, np.array([0.015, 0.015, 0.015]))
 
-        # Tag was consumed -> second attend with out-of-grid percept falls through
-        # to HardPerceptFilter instead of emitting another AbsentAttendedPercept.
-        out2 = system.attend([make_msg([0.995, 0.995, 0.995])])
-        self.assertEqual(len(out2), 1)
+        # Tag was consumed -> second attend returns percepts unchanged instead of
+        # emitting another AbsentAttendedPercept.
+        msg2 = make_msg([0.995, 0.995, 0.995])
+        out2 = system.attend([msg2])
+        self.assertEqual(out2, [msg2])
         self.assertFalse(out2[0].is_absent_attended_percept())
-        self.assertFalse(out2[0].process_features_in_lm)
-        self.assertEqual(telemetry.state_dict()["percept_filtering"], [["patch"]])
+        self.assertTrue(out2[0].process_features_in_lm)
 
     def test_gaussian_like_region_hits_neighbor_and_absent_uses_center_voxel(
         self,
