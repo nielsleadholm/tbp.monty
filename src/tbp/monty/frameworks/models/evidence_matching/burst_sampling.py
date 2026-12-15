@@ -142,6 +142,7 @@ class BurstSamplingHypothesesUpdater:
         present_weight: float = 1,
         umbilical_num_poses: int = 8,
         absent_attended_percept_penalty: float = 5.0,
+        absent_attended_percept_cull_distance: float | None = None,
     ):
         """Initializes the BurstSamplingHypothesesUpdater.
 
@@ -203,13 +204,16 @@ class BurstSamplingHypothesesUpdater:
                 umbilical points (i.e., points where PC directions are undefined).
             absent_attended_percept_penalty: Maximum evidence subtracted from a
                 hypothesis on an absent attended percept when its nearest stored
-                node is at distance 0. The penalty scales linearly down to 0 at
-                ``max_distance`` (typically the attention voxel size, or
-                ``max_match_distance`` if unset). Defaults to 5.0.
+                node is at ``absent_attended_percept_cull_distance``. The penalty
+                scales linearly down to 0 at ``max_match_distance``. Defaults to 5.0.
+            absent_attended_percept_cull_distance: Optional inner L2 cull radius
+                within which hypotheses are force-culled on an absent attended
+                percept. Defaults to ``max_match_distance / 4``.
 
         Raises:
-            ValueError: If ``sampling_multiplier`` or
-                ``absent_attended_percept_penalty`` is less than 0.
+            ValueError: If ``sampling_multiplier``,
+                ``absent_attended_percept_penalty``, or
+                ``absent_attended_percept_cull_distance`` is less than 0.
             InvalidEvidenceThresholdConfig: If `evidence_threshold_config` is not
                 set to "all".
 
@@ -231,6 +235,14 @@ class BurstSamplingHypothesesUpdater:
         if absent_attended_percept_penalty < 0:
             raise ValueError("absent_attended_percept_penalty should be >= 0")
         self.absent_attended_percept_penalty = absent_attended_percept_penalty
+        if (
+            absent_attended_percept_cull_distance is not None
+            and absent_attended_percept_cull_distance < 0
+        ):
+            raise ValueError("absent_attended_percept_cull_distance should be >= 0")
+        self.absent_attended_percept_cull_distance = (
+            absent_attended_percept_cull_distance
+        )
 
         # TODO: Dependency inject a constructed FeatureEvidenceScorer instead
         self._feature_evidence_scorer = DefaultFeatureEvidenceScorer(
@@ -456,15 +468,15 @@ class BurstSamplingHypothesesUpdater:
         hypotheses: Hypotheses,
         graph_id: str,
         input_channel: str,
-        cull_distance: float | None = None,
     ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
         """Apply the two-zone absent-attended-percept rule to displaced hypotheses.
 
         Does not run slope-based deletion or sample new hypotheses; evaluates each
         hypothesis's L2 distance ``d`` to the nearest stored node of
         ``input_channel``:
-          - ``d <= cull_radius`` (``cull_distance`` if given, else
-            ``max_match_distance / 4``, i.e. 2.5 mm): hypothesis is force-culled.
+          - ``d <= cull_radius`` (``absent_attended_percept_cull_distance`` if
+            configured, else ``max_match_distance / 4``, i.e. 2.5 mm): hypothesis
+            is force-culled.
           - ``cull_radius < d < max_match_distance`` (2.5 mm to 10 mm): evidence
             drops linearly from ``-absent_attended_percept_penalty`` (-5.0) at
             ``cull_radius`` to ``0.0`` at ``max_match_distance``.
@@ -475,8 +487,6 @@ class BurstSamplingHypothesesUpdater:
             hypotheses: Already-displaced hypothesis space for ``graph_id``.
             graph_id: Identifier of the graph being updated.
             input_channel: Sensor channel for the absent attended percept.
-            cull_distance: Optional inner L2 cull radius (e.g. half the attention
-                voxel size). Defaults to ``max_match_distance / 4``.
 
         Returns:
             Tuple of updated hypotheses (or None if ``input_channel`` is not stored
@@ -522,7 +532,11 @@ class BurstSamplingHypothesesUpdater:
             hypotheses, graph_id, input_channel
         )
         taper_radius = self._hypotheses_displacer.max_match_distance
-        cull_radius = taper_radius / 4.0 if cull_distance is None else cull_distance
+        cull_radius = (
+            taper_radius / 4.0
+            if self.absent_attended_percept_cull_distance is None
+            else self.absent_attended_percept_cull_distance
+        )
 
         cull_mask = dists <= cull_radius
         absent_attended_percept_removed_ids = np.flatnonzero(cull_mask).astype(int)

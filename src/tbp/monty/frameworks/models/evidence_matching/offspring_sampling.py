@@ -14,7 +14,6 @@ from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
-from scipy.special import erf
 
 from tbp.monty.frameworks.models.evidence_matching.hypotheses import Hypotheses
 from tbp.monty.geometry import Rotation
@@ -46,84 +45,6 @@ def _validate_dog_params(
         raise ValueError(f"dip_weight must be in [0, 1], got {dip_weight}")
     if max_radius is not None and max_radius <= 0:
         raise ValueError(f"max_radius must be > 0, got {max_radius}")
-
-
-def dog_radial_pdf(
-    radii: npt.NDArray[np.float64],
-    sigma_outer: float,
-    sigma_inner: float,
-    dip_weight: float = 1.0,
-    max_radius: float | None = None,
-) -> npt.NDArray[np.float64]:
-    """Evaluate the normalized 1D radial Difference-of-Gaussians PDF on ``r >= 0``.
-
-    The unnormalized density is::
-
-        f(r) = exp(-r^2 / (2 * sigma_outer^2))
-               - dip_weight * exp(-r^2 / (2 * sigma_inner^2))
-
-    With ``dip_weight = 1.0`` (default), ``f(0) = 0`` so sampling avoids
-    producing offspring nearly identical to the parent MLH, rising steeply over
-    ``~sigma_inner`` and decaying as a Gaussian of width ``sigma_outer``.
-
-    Args:
-        radii: Non-negative radii at which to evaluate the PDF.
-        sigma_outer: Standard deviation of the outer Gaussian envelope.
-        sigma_inner: Standard deviation of the inner subtracted Gaussian
-            (controls the width of the central dip).
-        dip_weight: Depth of the central dip in ``[0, 1]``. Defaults to ``1.0``
-            (zero density at ``r = 0``).
-        max_radius: Optional upper truncation bound (e.g. ``pi`` for SO(3)
-            geodesic rotation angles).
-
-    Returns:
-        Normalized PDF values with the same shape as ``radii``.
-    """
-    _validate_dog_params(sigma_outer, sigma_inner, dip_weight, max_radius)
-    r = np.asarray(radii, dtype=np.float64)
-    unnorm = np.exp(-0.5 * (r / sigma_outer) ** 2) - dip_weight * np.exp(
-        -0.5 * (r / sigma_inner) ** 2
-    )
-    valid = r >= 0.0
-    if max_radius is not None:
-        valid = valid & (r <= max_radius)
-        norm = math.sqrt(math.pi / 2.0) * (
-            sigma_outer * float(erf(max_radius / (math.sqrt(2.0) * sigma_outer)))
-            - dip_weight
-            * sigma_inner
-            * float(erf(max_radius / (math.sqrt(2.0) * sigma_inner)))
-        )
-    else:
-        norm = math.sqrt(math.pi / 2.0) * (sigma_outer - dip_weight * sigma_inner)
-    return np.where(valid, unnorm / norm, 0.0)
-
-
-def dog_radial_mode(
-    sigma_outer: float,
-    sigma_inner: float,
-    dip_weight: float = 1.0,
-) -> float:
-    """Return the analytical mode of the radial DoG PDF on ``r >= 0``."""
-    _validate_dog_params(sigma_outer, sigma_inner, dip_weight)
-    ratio = dip_weight * (sigma_outer / sigma_inner) ** 2
-    if ratio <= 1.0:
-        return 0.0
-    inv_diff = (1.0 / sigma_inner**2) - (1.0 / sigma_outer**2)
-    return math.sqrt(2.0 * math.log(ratio) / inv_diff)
-
-
-def dog_radial_mean(
-    sigma_outer: float,
-    sigma_inner: float,
-    dip_weight: float = 1.0,
-) -> float:
-    """Return the analytical mean of the untruncated radial DoG PDF on ``r >= 0``."""
-    _validate_dog_params(sigma_outer, sigma_inner, dip_weight)
-    return (
-        math.sqrt(2.0 / math.pi)
-        * (sigma_outer**2 - dip_weight * sigma_inner**2)
-        / (sigma_outer - dip_weight * sigma_inner)
-    )
 
 
 def sample_dog_radii(

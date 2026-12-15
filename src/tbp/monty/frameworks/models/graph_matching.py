@@ -179,10 +179,7 @@ class MontyForGraphMatching(MontyBase):
                     logger.debug(f"Stepping learning module {i}")
 
                 self.learning_modules[i].add_lm_processing_to_buffer_stats(
-                    lm_processed=(
-                        not is_location_only_step(sensory_inputs)
-                        or is_absent_attended_percept_step(sensory_inputs)
-                    )
+                    lm_processed=not is_location_only_step(sensory_inputs)
                 )
             else:
                 if self.step_type == "matching_step":
@@ -594,12 +591,11 @@ class GraphLM(LearningModule):
         return self._goals
 
     def propose_region(self) -> AttentionRegion:
-        """Returns a Gaussian-like top-down attention region around proposed goals."""
+        """Returns attention region that ensures proposed goals can be attended to."""
         if self._goals:
-            return AttentionRegion.gaussian_like(
+            return AttentionRegion.uniform(
                 locations=np.array([goal.location for goal in self._goals]),
                 weight=AttentionRegion.MAX_WEIGHT,
-                top_down=True,
             )
         return AttentionRegion.empty()
 

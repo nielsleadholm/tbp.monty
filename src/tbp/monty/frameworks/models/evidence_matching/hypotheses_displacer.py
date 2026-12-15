@@ -111,46 +111,6 @@ class HypothesesDisplacer(Protocol):
         """
         ...
 
-    def predicts_surface(
-        self,
-        hypotheses: Hypotheses,
-        graph_id: str,
-        input_channel: str,
-    ) -> npt.NDArray[np.bool_]:
-        """Return whether each hypothesis predicts a surface within max_match_distance.
-
-        Args:
-            hypotheses: Already-displaced hypotheses for ``graph_id``.
-            graph_id: Identifier of the graph being queried.
-            input_channel: Sensor channel to query in the graph.
-
-        Returns:
-            Boolean array of shape (H,).
-        """
-        ...
-
-    def surface_nearness(
-        self,
-        hypotheses: Hypotheses,
-        graph_id: str,
-        input_channel: str,
-        max_distance: float | None = None,
-    ) -> npt.NDArray[np.float64]:
-        """Return linear nearness in [0, 1] to the nearest stored node.
-
-        Args:
-            hypotheses: Already-displaced hypotheses for ``graph_id``.
-            graph_id: Identifier of the graph being queried.
-            input_channel: Sensor channel to query in the graph.
-            max_distance: Upper distance cutoff at which nearness reaches 0.0.
-                Defaults to ``self.max_match_distance`` if ``None``.
-
-        Returns:
-            Float array of shape (H,) in [0, 1]: 1.0 at distance 0, 0.0 at or
-            beyond ``max_distance``, linear in between.
-        """
-        ...
-
 
 class DefaultHypothesesDisplacer:
     def __init__(
@@ -314,63 +274,6 @@ class DefaultHypothesesDisplacer:
             ),
             dtype=np.float64,
         ).reshape(-1)
-
-    def predicts_surface(
-        self,
-        hypotheses: Hypotheses,
-        graph_id: str,
-        input_channel: str,
-    ) -> npt.NDArray[np.bool_]:
-        """Return whether each hypothesis predicts a surface within max_match_distance.
-
-        Uses Euclidean nearest-neighbor distance against the stored nodes of
-        ``input_channel`` in ``graph_id``.
-
-        Args:
-            hypotheses: Already-displaced hypotheses for ``graph_id``.
-            graph_id: Identifier of the graph being queried.
-            input_channel: Sensor channel to query in the graph.
-
-        Returns:
-            Boolean array of shape (H,) where True indicates at least one stored
-            node lies within ``self.max_match_distance`` of the hypothesis location.
-        """
-        if hypotheses.count == 0:
-            return np.empty(0, dtype=bool)
-        dists = self.nearest_node_distances(hypotheses, graph_id, input_channel)
-        return dists <= self.max_match_distance
-
-    def surface_nearness(
-        self,
-        hypotheses: Hypotheses,
-        graph_id: str,
-        input_channel: str,
-        max_distance: float | None = None,
-    ) -> npt.NDArray[np.float64]:
-        """Return linear nearness in [0, 1] to the nearest stored node.
-
-        Uses Euclidean nearest-neighbor distance against the stored nodes of
-        ``input_channel`` in ``graph_id``. Returns ``1.0`` at distance ``0``,
-        ``0.0`` at or beyond ``cutoff`` (``max_distance`` if provided, else
-        ``self.max_match_distance``), and varies linearly in between.
-
-        Args:
-            hypotheses: Already-displaced hypotheses for ``graph_id``.
-            graph_id: Identifier of the graph being queried.
-            input_channel: Sensor channel to query in the graph.
-            max_distance: Optional upper distance cutoff (e.g. the attention
-                voxel size). Defaults to ``self.max_match_distance``.
-
-        Returns:
-            Float array of shape (H,) with values in [0.0, 1.0].
-        """
-        if hypotheses.count == 0:
-            return np.empty(0, dtype=np.float64)
-        dists = self.nearest_node_distances(hypotheses, graph_id, input_channel)
-        cutoff = self.max_match_distance if max_distance is None else max_distance
-        if cutoff <= 0:
-            return (dists == 0.0).astype(np.float64)
-        return np.clip((cutoff - dists) / cutoff, 0.0, 1.0)
 
     def _calculate_evidence_for_new_locations(
         self,

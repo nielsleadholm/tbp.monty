@@ -1072,6 +1072,7 @@ class BurstSamplingAbsentAttendedPerceptTest(TestCase):
         include_telemetry: bool = False,
         deletion_trigger_slope: float = 0.5,
         absent_attended_percept_penalty: float = 5.0,
+        absent_attended_percept_cull_distance: float | None = None,
         max_match_distance: float = 0.01,
     ) -> tuple[BurstSamplingHypothesesUpdater, Mock]:
         mock_graph_memory = Mock()
@@ -1085,6 +1086,7 @@ class BurstSamplingAbsentAttendedPerceptTest(TestCase):
             deletion_trigger_slope=deletion_trigger_slope,
             include_telemetry=include_telemetry,
             absent_attended_percept_penalty=absent_attended_percept_penalty,
+            absent_attended_percept_cull_distance=absent_attended_percept_cull_distance,
         )
         return updater, mock_graph_memory
 
@@ -1093,6 +1095,8 @@ class BurstSamplingAbsentAttendedPerceptTest(TestCase):
     ) -> None:
         with self.assertRaises(ValueError):
             self._make_updater(absent_attended_percept_penalty=-1.0)
+        with self.assertRaises(ValueError):
+            self._make_updater(absent_attended_percept_cull_distance=-0.001)
 
     def test_culls_within_5mm_tapers_5_to_10mm_and_clamps_beyond_10mm(
         self,
@@ -1100,6 +1104,7 @@ class BurstSamplingAbsentAttendedPerceptTest(TestCase):
         updater, _ = self._make_updater(
             include_telemetry=True,
             absent_attended_percept_penalty=5.0,
+            absent_attended_percept_cull_distance=0.005,
             max_match_distance=0.01,
         )
         # 5 hypotheses:
@@ -1127,7 +1132,7 @@ class BurstSamplingAbsentAttendedPerceptTest(TestCase):
         updater.sampling_burst_steps = 3
 
         updated, telemetry = updater.process_absent_attended_percept(
-            hyps, "obj0", "patch", cull_distance=0.005
+            hyps, "obj0", "patch"
         )
 
         assert updated is not None
@@ -1159,6 +1164,7 @@ class BurstSamplingAbsentAttendedPerceptTest(TestCase):
         updater, _ = self._make_updater(
             include_telemetry=False,
             absent_attended_percept_penalty=5.0,
+            absent_attended_percept_cull_distance=0.005,
             max_match_distance=0.01,
         )
         hyps = Hypotheses(
@@ -1181,7 +1187,7 @@ class BurstSamplingAbsentAttendedPerceptTest(TestCase):
         )
 
         updated, telemetry = updater.process_absent_attended_percept(
-            hyps, "obj0", "patch", cull_distance=0.005
+            hyps, "obj0", "patch"
         )
 
         assert updated is not None
@@ -1197,7 +1203,10 @@ class BurstSamplingAbsentAttendedPerceptTest(TestCase):
         )
 
     def test_all_hypotheses_culled_produces_empty_and_allows_later_burst(self) -> None:
-        updater, _ = self._make_updater(max_match_distance=0.01)
+        updater, _ = self._make_updater(
+            absent_attended_percept_cull_distance=0.005,
+            max_match_distance=0.01,
+        )
         hyps = Hypotheses(
             evidence=np.array([5.0, 4.0]),
             locations=np.zeros((2, 3)),
@@ -1215,7 +1224,7 @@ class BurstSamplingAbsentAttendedPerceptTest(TestCase):
         )
 
         updated, telemetry = updater.process_absent_attended_percept(
-            hyps, "obj0", "patch", cull_distance=0.005
+            hyps, "obj0", "patch"
         )
 
         assert updated is not None

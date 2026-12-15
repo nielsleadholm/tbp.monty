@@ -109,6 +109,10 @@ class RuntimeSensorModule(Protocol):
         """
         ...
 
+    def depth_observation(self) -> Any | None:
+        """Return the latest full receptive-field depth observation, if any."""
+        ...
+
 
 class SensorModule(RuntimeSensorModule, Snapshotable):
     """A sensor module implemented as a pipeline of configurable transforms.
@@ -161,6 +165,9 @@ class SensorModule(RuntimeSensorModule, Snapshotable):
 
     def propose_region(self) -> AttentionRegion:
         return self._region if self._region is not None else AttentionRegion.empty()
+
+    def depth_observation(self) -> Any | None:
+        return None
 
     def state_dict(self) -> Memento:
         return self._telemetry

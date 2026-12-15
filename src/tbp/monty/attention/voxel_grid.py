@@ -261,33 +261,55 @@ class VoxelGrid:
     def top_down_at_points(
         self,
         points: npt.NDArray[np.floating],
+        *,
+        neighborhood: int = 0,
     ) -> npt.NDArray[np.bool_]:
-        """Return whether each point falls in an active (weight > 0) top-down voxel.
-
-        Uses exact voxel membership via ``voxelize_points``.
+        """Return whether each point falls near an active (weight > 0) top-down voxel.
 
         Args:
             points: An (N, 3) array of points.
+            neighborhood: Chebyshev voxel radius around each active top-down voxel.
+                ``0`` checks exact voxel membership; ``1`` checks the 3x3x3 voxel
+                neighborhood centered on each active top-down voxel.
 
         Returns:
             An (N,) boolean array.
+
+        Raises:
+            ValueError: If ``neighborhood`` is negative or ``points`` is not (N, 3).
         """
+        if neighborhood < 0:
+            raise ValueError(f"neighborhood must be >= 0, got {neighborhood}.")
         points = np.asarray(points, dtype=np.float64)
         if len(points) == 0:
             return np.empty(0, dtype=bool)
-        voxel_index = voxelize_points(self._voxel_size, points)
-        is_td = (
-            self._data["top_down"]
-            .reindex(voxel_index, fill_value=False)
-            .to_numpy(dtype=bool)
+        if neighborhood == 0:
+            voxel_index = voxelize_points(self._voxel_size, points)
+            is_td = (
+                self._data["top_down"]
+                .reindex(voxel_index, fill_value=False)
+                .to_numpy(dtype=bool)
+            )
+            is_pos = (
+                self._data["weight"]
+                .reindex(voxel_index, fill_value=0.0)
+                .to_numpy()
+                > 0
+            )
+            return is_td & is_pos
+
+        if points.ndim != 2 or points.shape[1] != 3:
+            raise ValueError(f"points must be of shape (N, 3), got {points.shape}.")
+        td = self.top_down_voxels()
+        if td.empty:
+            return np.zeros(len(points), dtype=bool)
+        point_voxels = np.floor(points / self._voxel_size).astype(np.int64)
+        td_coords = td.index.to_frame(index=False).to_numpy(dtype=np.int64)
+        chebyshev = np.max(
+            np.abs(point_voxels[:, np.newaxis, :] - td_coords[np.newaxis, :, :]),
+            axis=2,
         )
-        is_pos = (
-            self._data["weight"]
-            .reindex(voxel_index, fill_value=0.0)
-            .to_numpy()
-            > 0
-        )
-        return is_td & is_pos
+        return np.any(chebyshev <= neighborhood, axis=1)
 
     def __len__(self) -> int:
         """Return the number of occupied voxels."""

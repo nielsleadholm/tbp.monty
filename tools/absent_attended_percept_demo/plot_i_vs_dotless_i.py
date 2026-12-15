@@ -26,10 +26,11 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from tbp.monty.attention.attention_system import DefaultAttentionSystem
 from tbp.monty.attention.absent_attended_percept import (
+    DepthObservation,
     TopDownAbsentAttendedPerceptPolicy,
 )
+from tbp.monty.attention.attention_system import DefaultAttentionSystem
 from tbp.monty.attention.telemetry import DefaultAttentionSystemTelemetry
 from tbp.monty.cmp import AttentionRegion, Message
 from tbp.monty.context import RuntimeContext
@@ -219,8 +220,16 @@ def run_demo() -> dict:
 
     # Capture displaced hypothesis locations right before null pruning
     raw_void_obs = make_off_object_observation(np.array([0.0, 4.5, -5.0]))
-    attended_null = attention.attend([raw_void_obs])
-    assert attended_null[0] is not None and attended_null[0].is_absent_attended_percept()
+    empty_depth = [
+        DepthObservation(
+            sensor_module_id="attention_patch",
+            points_3d=np.empty((0, 3), dtype=np.float64),
+            sensor_position=np.array([0.0, 4.5, -5.0]),
+        )
+    ]
+    attended_null = attention.attend([raw_void_obs], depth_observations=empty_depth)
+    assert attended_null[0] is not None
+    assert attended_null[0].is_absent_attended_percept()
     null_loc = attended_null[0].location
 
     disp = null_loc - lm.buffer.last_location
@@ -232,13 +241,16 @@ def run_demo() -> dict:
             lm._hypotheses["new_object1"], disp, "new_object1"
         ),
     }
+    displacer = lm.hypotheses_updater._hypotheses_displacer
     predicted_mask = {
-        DOTLESS_I: lm.hypotheses_updater._hypotheses_displacer.predicts_surface(
+        DOTLESS_I: displacer.nearest_node_distances(
             displaced_before[DOTLESS_I], "new_object0", "patch"
-        ),
-        "i": lm.hypotheses_updater._hypotheses_displacer.predicts_surface(
+        )
+        <= displacer.max_match_distance,
+        "i": displacer.nearest_node_distances(
             displaced_before["i"], "new_object1", "patch"
-        ),
+        )
+        <= displacer.max_match_distance,
     }
 
     # Step 4: LM processes the AbsentAttendedPercept

@@ -33,9 +33,6 @@ from tbp.monty.frameworks.models.evidence_matching.learning_module import (
 )
 from tbp.monty.frameworks.models.evidence_matching.offspring_sampling import (
     OffspringHypothesisSampler,
-    dog_radial_mean,
-    dog_radial_mode,
-    dog_radial_pdf,
     sample_dog_3d_offsets,
     sample_dog_radii,
     sample_dog_so3_rotations,
@@ -116,43 +113,17 @@ def _make_fake_goal(location: np.ndarray, sender_id: str) -> Goal:
     )
 
 
+def _expected_dog_mean(
+    sigma_outer: float, sigma_inner: float, dip_weight: float = 1.0
+) -> float:
+    return (
+        math.sqrt(2.0 / math.pi)
+        * (sigma_outer**2 - dip_weight * sigma_inner**2)
+        / (sigma_outer - dip_weight * sigma_inner)
+    )
+
+
 class DifferenceOfGaussiansDistributionTest(TestCase):
-    def test_pdf_integrates_to_one_and_dips_to_zero_at_origin(self) -> None:
-        sigma_outer, sigma_inner = 5.0, 1.0
-        r = np.linspace(0.0, 40.0, 40_001)
-        pdf = dog_radial_pdf(r, sigma_outer=sigma_outer, sigma_inner=sigma_inner)
-
-        self.assertAlmostEqual(float(pdf[0]), 0.0, places=12)
-        self.assertTrue(np.all(pdf >= 0.0))
-        integral = float(np.trapezoid(pdf, r))
-        self.assertAlmostEqual(integral, 1.0, places=4)
-
-        # Peak matches analytical mode
-        empirical_mode = float(r[int(np.argmax(pdf))])
-        analytical_mode = dog_radial_mode(sigma_outer, sigma_inner)
-        self.assertAlmostEqual(empirical_mode, analytical_mode, places=2)
-
-    def test_truncated_pdf_integrates_to_one(self) -> None:
-        r = np.linspace(0.0, math.pi, 10_001)
-        pdf = dog_radial_pdf(
-            r,
-            sigma_outer=1.2,
-            sigma_inner=0.3,
-            max_radius=math.pi,
-        )
-        self.assertAlmostEqual(float(np.trapezoid(pdf, r)), 1.0, places=4)
-        self.assertEqual(
-            float(
-                dog_radial_pdf(
-                    np.array([math.pi + 0.1]),
-                    sigma_outer=1.2,
-                    sigma_inner=0.3,
-                    max_radius=math.pi,
-                )[0]
-            ),
-            0.0,
-        )
-
     def test_sample_dog_radii_matches_mean_and_carves_out_center(self) -> None:
         rng = np.random.RandomState(42)
         sigma_outer, sigma_inner = 5.0, 1.0
@@ -165,7 +136,7 @@ class DifferenceOfGaussiansDistributionTest(TestCase):
         self.assertEqual(samples.shape, (40_000,))
         self.assertTrue(np.all(samples >= 0.0))
 
-        expected_mean = dog_radial_mean(sigma_outer, sigma_inner)
+        expected_mean = _expected_dog_mean(sigma_outer, sigma_inner)
         self.assertAlmostEqual(float(np.mean(samples)), expected_mean, delta=0.1)
 
         # Plain half-normal N+(0, 5) has ~15.9% of mass in [0, 1];
@@ -208,7 +179,7 @@ class DifferenceOfGaussiansDistributionTest(TestCase):
         )
         self.assertEqual(offsets.shape, (20_000, 3))
         dists = np.linalg.norm(offsets, axis=1)
-        expected_mean = dog_radial_mean(0.005, 0.001)
+        expected_mean = _expected_dog_mean(0.005, 0.001)
         self.assertAlmostEqual(float(np.mean(dists)), expected_mean, delta=0.0002)
         np.testing.assert_allclose(np.mean(offsets, axis=0), 0.0, atol=0.0003)
 
@@ -235,7 +206,7 @@ class DifferenceOfGaussiansDistributionTest(TestCase):
         np.testing.assert_allclose(dets, 1.0, atol=1e-10)
 
         angles_deg = _geodesic_angles_deg(rotations, base_mat)
-        expected_mean_deg = dog_radial_mean(5.0, 1.0)
+        expected_mean_deg = _expected_dog_mean(5.0, 1.0)
         self.assertAlmostEqual(float(np.mean(angles_deg)), expected_mean_deg, delta=0.2)
         self.assertLess(float(np.mean(angles_deg < 1.0)), 0.04)
 

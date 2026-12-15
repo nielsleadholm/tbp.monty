@@ -21,7 +21,7 @@ from tbp.monty.attention.absent_attended_percept import (
 )
 from tbp.monty.attention.telemetry import DefaultAttentionSystemTelemetry
 from tbp.monty.attention.voxel_grid import VoxelGrid
-from tbp.monty.cmp import AbsentAttendedPercept, AttentionRegion, Message
+from tbp.monty.cmp import AbsentAttendedPercept, Message
 from tbp.monty.geometry import SurfacePoseVectors
 from tests.unit.attention import strategies
 
@@ -49,6 +49,31 @@ def _sm_percept(
     )
 
 
+def _depth_obs(
+    points: np.ndarray | None = None,
+    *,
+    sensor_position: np.ndarray | None = None,
+    sensor_module_id: str = "attention_patch",
+) -> list[DepthObservation]:
+    pts = (
+        np.empty((0, 3), dtype=np.float64)
+        if points is None
+        else np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    )
+    pos = (
+        np.zeros(3, dtype=np.float64)
+        if sensor_position is None
+        else np.asarray(sensor_position, dtype=np.float64)
+    )
+    return [
+        DepthObservation(
+            sensor_module_id=sensor_module_id,
+            points_3d=pts,
+            sensor_position=pos,
+        )
+    ]
+
+
 class NoopAbsentAttendedPerceptPolicyTest(unittest.TestCase):
     def test_always_returns_none(self) -> None:
         grid = VoxelGrid(
@@ -64,6 +89,10 @@ class NoopAbsentAttendedPerceptPolicyTest(unittest.TestCase):
 
 
 class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
+    def test_negative_neighborhood_radius_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            TopDownAbsentAttendedPerceptPolicy(neighborhood_radius=-1)
+
     def test_no_top_down_voxels_returns_none(self) -> None:
         grid = VoxelGrid(
             voxel_size=0.01,
@@ -84,6 +113,21 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
         percepts = [_sm_percept(np.array([1.0, 1.0, 1.0]))]
         self.assertIsNone(TopDownAbsentAttendedPerceptPolicy()(grid, percepts))
 
+    def test_missing_depth_observations_raises_when_top_down_active(self) -> None:
+        grid = VoxelGrid(
+            voxel_size=0.01,
+            voxels=[(0, 0, 0)],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
+        )
+        percepts = [_sm_percept(np.array([0.005, 0.005, 0.005]))]
+        with self.assertRaises(ValueError):
+            TopDownAbsentAttendedPerceptPolicy()(grid, percepts)
+        with self.assertRaises(ValueError):
+            TopDownAbsentAttendedPerceptPolicy()(
+                grid, percepts, depth_observations=[]
+            )
+
     def test_hit_in_top_down_voxel_returns_none_and_consumes_tag(self) -> None:
         grid = VoxelGrid(
             voxel_size=0.01,
@@ -95,7 +139,10 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
         percepts = [_sm_percept(np.array([0.005, 0.005, 0.005]))]
 
         result = TopDownAbsentAttendedPerceptPolicy()(
-            grid, percepts, telemetry=telemetry
+            grid,
+            percepts,
+            telemetry=telemetry,
+            depth_observations=_depth_obs(np.array([[0.005, 0.005, 0.005]])),
         )
 
         self.assertIsNone(result)
@@ -116,7 +163,8 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
             top_down=np.array([True, True, False]),
         )
         telemetry = DefaultAttentionSystemTelemetry()
-        # Percept lands in the bottom-up voxel (5, 5, 5), NOT in any top-down voxel!
+        # Depth point lands in the bottom-up voxel (5, 5, 5), outside top-down
+        # neighborhoods.
         percepts = [
             _sm_percept(np.array([0.055, 0.055, 0.055]), sender_id="patch_0"),
             _sm_percept(
@@ -128,7 +176,13 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
         ]
 
         result = TopDownAbsentAttendedPerceptPolicy()(
-            grid, percepts, telemetry=telemetry
+            grid,
+            percepts,
+            telemetry=telemetry,
+            depth_observations=_depth_obs(
+                np.array([[0.055, 0.055, 0.055]]),
+                sensor_position=np.array([0.055, 0.055, 0.0]),
+            ),
         )
 
         self.assertIsNotNone(result)
@@ -146,7 +200,6 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
             nptest.assert_allclose(msg.location, expected_center)
             self.assertEqual(msg.info["voxel"], (2, 3, 4))
             self.assertAlmostEqual(msg.info["weight"], 0.9)
-            self.assertAlmostEqual(msg.info["voxel_size"], 0.01)
             self.assertEqual(msg.info["source"], "attention")
 
         # Top-down tags are consumed after evaluation.
@@ -154,58 +207,6 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
         events = telemetry.state_dict()["absent_attended_percepts"]
         self.assertEqual(len(events), 1)
         self.assertFalse(events[0]["hit"])
-
-    def test_off_object_percept_inside_top_down_voxel_is_still_a_miss(
-        self,
-    ) -> None:
-        grid = VoxelGrid(
-            voxel_size=0.01,
-            voxels=[(0, 0, 0)],
-            weights=np.array([1.0]),
-            top_down=np.array([True]),
-        )
-        percepts = [
-            _sm_percept(
-                np.array([0.005, 0.005, 0.005]),
-                process_features_in_lm=False,
-                on_object=False,
-                sender_id="patch",
-            )
-        ]
-        result = TopDownAbsentAttendedPerceptPolicy()(grid, percepts)
-        self.assertIsNotNone(result)
-        assert result is not None
-        self.assertEqual(len(result), 1)
-        self.assertTrue(result[0].is_absent_attended_percept())
-
-    def test_on_object_percept_with_delta_filtered_features_is_a_hit(
-        self,
-    ) -> None:
-        grid = VoxelGrid(
-            voxel_size=0.01,
-            voxels=[(0, 0, 0)],
-            weights=np.array([1.0]),
-            top_down=np.array([True]),
-        )
-        telemetry = DefaultAttentionSystemTelemetry()
-        # Simulates FeatureChangeFilter (delta_thresholds) setting
-        # process_features_in_lm=False on a valid on-object landing.
-        percepts = [
-            _sm_percept(
-                np.array([0.005, 0.005, 0.005]),
-                process_features_in_lm=False,
-                on_object=True,
-                sender_id="patch",
-            )
-        ]
-        result = TopDownAbsentAttendedPerceptPolicy()(
-            grid, percepts, telemetry=telemetry
-        )
-        self.assertIsNone(result)
-        self.assertTrue(grid.top_down_voxels().empty)
-        events = telemetry.state_dict()["absent_attended_percepts"]
-        self.assertEqual(len(events), 1)
-        self.assertTrue(events[0]["hit"])
 
     @given(
         voxel_size=strategies.voxel_sizes,
@@ -229,7 +230,11 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
         far_coord = (strategies.MAX_VOXEL_COORDINATE + 50) * voxel_size
         percepts = [_sm_percept(np.array([far_coord, far_coord, far_coord]))]
 
-        result = TopDownAbsentAttendedPerceptPolicy()(grid, percepts)
+        result = TopDownAbsentAttendedPerceptPolicy()(
+            grid,
+            percepts,
+            depth_observations=_depth_obs(),
+        )
 
         assert result is not None
         self.assertEqual(len(result), 1)
@@ -239,34 +244,26 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
         self.assertTrue(grid.top_down_voxels().empty)
 
     # ------------------------------------------------------------------
-    # Full receptive-field DepthObservation tests
+    # Full receptive-field DepthObservation tests (3x3x3 neighborhood)
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _gaussian_grid(center: np.ndarray, voxel_size: float = 0.005) -> VoxelGrid:
-        region = AttentionRegion.gaussian_like(
-            locations=center.reshape(1, 3),
-            weight=AttentionRegion.MAX_WEIGHT,
-            spacing=voxel_size,
-            top_down=True,
-        )
-        voxels = [
-            tuple(v)
-            for v in np.floor(region.locations / voxel_size).astype(int).tolist()
-        ]
+    def _single_td_grid(
+        voxel: tuple[int, int, int] = (0, 0, 10), voxel_size: float = 0.005
+    ) -> VoxelGrid:
         return VoxelGrid(
             voxel_size=voxel_size,
-            voxels=voxels,
-            weights=region.weights,
-            top_down=region.top_down,
+            voxels=[voxel],
+            weights=np.array([1.0]),
+            top_down=np.array([True]),
         )
 
     def test_depth_observation_hit_in_neighbor_voxel_suppresses_absent_percept(
         self,
     ) -> None:
-        # Center of 3x3x3 cube is voxel (0, 0, 10): [0, 5mm] x [0, 5mm] x [50, 55mm].
-        # Neighbor voxel (1, 0, 10) spans x in [0.005, 0.010].
-        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
+        # Top-down voxel (0, 0, 10): [0, 5mm] x [0, 5mm] x [50, 55mm].
+        # Neighbor voxel (1, 0, 10) spans x in [0.005, 0.010] (Chebyshev dist 1).
+        grid = self._single_td_grid((0, 0, 10))
         telemetry = DefaultAttentionSystemTelemetry()
         # Primary patch missed the object (off-object), but attention_patch sees a
         # surface pixel inside neighbor voxel (1, 0, 10).
@@ -280,13 +277,10 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
             None,  # view_finder
             None,  # attention_patch
         ]
-        depth_obs = [
-            DepthObservation(
-                sensor_module_id="attention_patch",
-                points_3d=np.array([[0.007, 0.0025, 0.052]]),
-                sensor_position=np.array([0.0025, 0.0025, 0.0]),
-            )
-        ]
+        depth_obs = _depth_obs(
+            np.array([[0.007, 0.0025, 0.052]]),
+            sensor_position=np.array([0.0025, 0.0025, 0.0]),
+        )
 
         result = TopDownAbsentAttendedPerceptPolicy()(
             grid, percepts, telemetry=telemetry, depth_observations=depth_obs
@@ -302,7 +296,7 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
     def test_depth_observation_empty_receptive_field_emits_absent_percept(
         self,
     ) -> None:
-        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
+        grid = self._single_td_grid((0, 0, 10))
         telemetry = DefaultAttentionSystemTelemetry()
         percepts = [
             _sm_percept(
@@ -314,13 +308,7 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
             None,
             None,
         ]
-        depth_obs = [
-            DepthObservation(
-                sensor_module_id="attention_patch",
-                points_3d=np.empty((0, 3), dtype=np.float64),
-                sensor_position=np.array([0.0025, 0.0025, 0.0]),
-            )
-        ]
+        depth_obs = _depth_obs(sensor_position=np.array([0.0025, 0.0025, 0.0]))
 
         result = TopDownAbsentAttendedPerceptPolicy()(
             grid, percepts, telemetry=telemetry, depth_observations=depth_obs
@@ -341,24 +329,19 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
     def test_depth_observation_background_behind_cube_emits_absent_percept(
         self,
     ) -> None:
-        # 3x3x3 cube spans z in [0.045, 0.060]. Surface behind it at z=0.090 does
-        # not hit or occlude the cube -> genuine absent attended percept.
-        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
+        # 3x3x3 neighborhood spans z in [0.045, 0.060]. Surface behind it at
+        # z=0.090 does not hit or occlude the box -> genuine absent attended percept.
+        grid = self._single_td_grid((0, 0, 10))
         telemetry = DefaultAttentionSystemTelemetry()
         percepts = [
             _sm_percept(np.array([0.0025, 0.0025, 0.090]), sender_id="patch"),
             None,
             None,
         ]
-        depth_obs = [
-            DepthObservation(
-                sensor_module_id="attention_patch",
-                points_3d=np.array(
-                    [[0.0025, 0.0025, 0.090], [0.005, 0.001, 0.120]]
-                ),
-                sensor_position=np.array([0.0025, 0.0025, 0.0]),
-            )
-        ]
+        depth_obs = _depth_obs(
+            np.array([[0.0025, 0.0025, 0.090], [0.005, 0.001, 0.120]]),
+            sensor_position=np.array([0.0025, 0.0025, 0.0]),
+        )
 
         result = TopDownAbsentAttendedPerceptPolicy()(
             grid, percepts, telemetry=telemetry, depth_observations=depth_obs
@@ -374,10 +357,10 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
     def test_depth_observation_foreground_occluder_suppresses_absent_percept(
         self,
     ) -> None:
-        # 3x3x3 cube spans x,y in [-0.005, 0.010], z in [0.045, 0.060].
+        # 3x3x3 neighborhood spans x,y in [-0.005, 0.010], z in [0.045, 0.060].
         # Camera at (0.0025, 0.0025, 0.0). Foreground point at (0.004, 0.0025, 0.025)
-        # has ray passing through (0.0052, 0.0025, 0.045) -> enters cube at t > 1!
-        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
+        # has ray passing through (0.0052, 0.0025, 0.045) -> enters box at t > 1!
+        grid = self._single_td_grid((0, 0, 10))
         telemetry = DefaultAttentionSystemTelemetry()
         percepts = [
             _sm_percept(
@@ -389,13 +372,10 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
             None,
             None,
         ]
-        depth_obs = [
-            DepthObservation(
-                sensor_module_id="attention_patch",
-                points_3d=np.array([[0.004, 0.0025, 0.025]]),
-                sensor_position=np.array([0.0025, 0.0025, 0.0]),
-            )
-        ]
+        depth_obs = _depth_obs(
+            np.array([[0.004, 0.0025, 0.025]]),
+            sensor_position=np.array([0.0025, 0.0025, 0.0]),
+        )
 
         result = TopDownAbsentAttendedPerceptPolicy()(
             grid, percepts, telemetry=telemetry, depth_observations=depth_obs
@@ -410,11 +390,11 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
     def test_depth_observation_lateral_foreground_outside_frustum_emits_absent_percept(
         self,
     ) -> None:
-        # 3x3x3 cube spans x,y in [-0.005, 0.010], z in [0.045, 0.060].
+        # 3x3x3 neighborhood spans x,y in [-0.005, 0.010], z in [0.045, 0.060].
         # Camera at (0.0025, 0.0025, 0.0). Point at (0.012, 0.0025, 0.025) has ray
         # going to x = 0.0025 + (0.0095 / 0.025) * 0.045 = 0.0196 at z=0.045,
-        # completely missing the cube -> NOT occluded -> emits absent percept.
-        grid = self._gaussian_grid(np.array([0.0025, 0.0025, 0.0525]))
+        # completely missing the box -> NOT occluded -> emits absent percept.
+        grid = self._single_td_grid((0, 0, 10))
         telemetry = DefaultAttentionSystemTelemetry()
         percepts = [
             _sm_percept(
@@ -426,13 +406,10 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
             None,
             None,
         ]
-        depth_obs = [
-            DepthObservation(
-                sensor_module_id="attention_patch",
-                points_3d=np.array([[0.012, 0.0025, 0.025]]),
-                sensor_position=np.array([0.0025, 0.0025, 0.0]),
-            )
-        ]
+        depth_obs = _depth_obs(
+            np.array([[0.012, 0.0025, 0.025]]),
+            sensor_position=np.array([0.0025, 0.0025, 0.0]),
+        )
 
         result = TopDownAbsentAttendedPerceptPolicy()(
             grid, percepts, telemetry=telemetry, depth_observations=depth_obs
@@ -458,13 +435,10 @@ class TopDownAbsentAttendedPerceptPolicyTest(unittest.TestCase):
             top_down=np.array([True, True]),
         )
         percepts = [_sm_percept(np.array([0.0, 0.0, 800.0]), on_object=False)]
-        depth_obs = [
-            DepthObservation(
-                sensor_module_id="attention_patch",
-                points_3d=np.array([[0.05, 0.0025, 0.025]]),
-                sensor_position=np.array([0.05, 0.0025, 0.0]),
-            )
-        ]
+        depth_obs = _depth_obs(
+            np.array([[0.05, 0.0025, 0.025]]),
+            sensor_position=np.array([0.05, 0.0025, 0.0]),
+        )
 
         result = TopDownAbsentAttendedPerceptPolicy()(
             grid, percepts, depth_observations=depth_obs

@@ -103,17 +103,16 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
         hypotheses: Hypotheses,
         graph_id: str,
         input_channel: str,
-        cull_distance: float | None = None,
     ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
         """Apply the absent-attended-percept rule to already-displaced hypotheses.
 
         Two-zone distance rule against the nearest stored node of
         ``input_channel``:
-          - ``d <= cull_distance`` (typically half the attention voxel size, 2.5 mm):
+          - ``d <= cull_radius`` (typically ``max_match_distance / 4``, 2.5 mm):
             hypothesis is culled completely.
-          - ``cull_distance < d < max_match_distance`` (2.5 mm to 10 mm):
+          - ``cull_radius < d < max_match_distance`` (2.5 mm to 10 mm):
             evidence drops linearly from ``-absent_attended_percept_penalty`` (-5) at
-            ``cull_distance`` down to ``0`` at ``max_match_distance``.
+            ``cull_radius`` down to ``0`` at ``max_match_distance``.
           - ``d >= max_match_distance``: evidence and slope are clamped (0 change).
 
         Returns ``(None, {})`` if ``input_channel`` is not stored in the graph.
@@ -122,9 +121,6 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
             hypotheses: Already-displaced hypothesis space for the graph.
             graph_id: ID of the graph being updated.
             input_channel: Sensor channel for the absent attended percept.
-            cull_distance: Optional inner L2 radius within which hypotheses are
-                culled completely (e.g. half the attention voxel size). Defaults to
-                ``max_match_distance / 4``.
 
         Returns:
             Updated hypothesis space (or None if channel unavailable) and telemetry.
@@ -253,7 +249,6 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
             feature_evidence_scorer=self._feature_evidence_scorer,
         )
         self._initialized_channels: dict[str, set[str]] = {}
-        self._absent_attended_percept_warning_logged = False
 
     def __enter__(self) -> Self:
         """Enter context manager, runs before updating the hypotheses.
@@ -268,31 +263,21 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
 
     def reset(self) -> None:
         self._initialized_channels = {}
-        self._absent_attended_percept_warning_logged = False
 
     def process_absent_attended_percept(
         self,
         hypotheses: Hypotheses,
         graph_id: str,  # noqa: ARG002
         input_channel: str,  # noqa: ARG002
-        cull_distance: float | None = None,  # noqa: ARG002
     ) -> tuple[Hypotheses | None, HypothesesUpdateTelemetry]:
-        """Warn once per episode and return displaced hypotheses unchanged.
+        """Return displaced hypotheses unchanged (not supported by default updater).
 
-        Absent-attended-percept hypothesis removal is only supported by
+        Absent-attended-percept hypothesis pruning is only supported by
         :class:`BurstSamplingHypothesesUpdater`.
 
         Returns:
             The input ``hypotheses`` unchanged and empty telemetry.
         """
-        if not self._absent_attended_percept_warning_logged:
-            logger.warning(
-                "DefaultHypothesesUpdater does not support absent-attended-percept "
-                "matching; leaving displaced hypotheses unchanged. Use "
-                "BurstSamplingHypothesesUpdater to enable absent-attended-percept "
-                "pruning."
-            )
-            self._absent_attended_percept_warning_logged = True
         return hypotheses, {"mlh_prediction_error": None}
 
     def add_hypotheses(

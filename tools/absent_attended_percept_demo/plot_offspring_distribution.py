@@ -34,21 +34,76 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.special import erf
 
 from tbp.monty.frameworks.models.evidence_matching.offspring_sampling import (
     OffspringHypothesisSampler,
-    dog_radial_mean,
-    dog_radial_mode,
-    dog_radial_pdf,
     sample_dog_3d_offsets,
     sample_dog_radii,
     sample_dog_so3_rotations,
 )
 from tbp.monty.geometry import Rotation
+
+
+def dog_radial_pdf(
+    radii: np.ndarray,
+    sigma_outer: float,
+    sigma_inner: float,
+    dip_weight: float = 1.0,
+    max_radius: float | None = None,
+) -> np.ndarray:
+    """Evaluate the normalized 1D radial Difference-of-Gaussians PDF on r >= 0.
+
+    Returns:
+        Normalized PDF values with the same shape as ``radii``.
+    """
+    r = np.asarray(radii, dtype=np.float64)
+    unnorm = np.exp(-0.5 * (r / sigma_outer) ** 2) - dip_weight * np.exp(
+        -0.5 * (r / sigma_inner) ** 2
+    )
+    valid = r >= 0.0
+    if max_radius is not None:
+        valid = valid & (r <= max_radius)
+        norm = math.sqrt(math.pi / 2.0) * (
+            sigma_outer * float(erf(max_radius / (math.sqrt(2.0) * sigma_outer)))
+            - dip_weight
+            * sigma_inner
+            * float(erf(max_radius / (math.sqrt(2.0) * sigma_inner)))
+        )
+    else:
+        norm = math.sqrt(math.pi / 2.0) * (sigma_outer - dip_weight * sigma_inner)
+    return np.where(valid, unnorm / norm, 0.0)
+
+
+def dog_radial_mode(
+    sigma_outer: float,
+    sigma_inner: float,
+    dip_weight: float = 1.0,
+) -> float:
+    """Return the analytical mode of the radial DoG PDF on r >= 0."""
+    ratio = dip_weight * (sigma_outer / sigma_inner) ** 2
+    if ratio <= 1.0:
+        return 0.0
+    inv_diff = (1.0 / sigma_inner**2) - (1.0 / sigma_outer**2)
+    return math.sqrt(2.0 * math.log(ratio) / inv_diff)
+
+
+def dog_radial_mean(
+    sigma_outer: float,
+    sigma_inner: float,
+    dip_weight: float = 1.0,
+) -> float:
+    """Return the analytical mean of the untruncated radial DoG PDF on r >= 0."""
+    return (
+        math.sqrt(2.0 / math.pi)
+        * (sigma_outer**2 - dip_weight * sigma_inner**2)
+        / (sigma_outer - dip_weight * sigma_inner)
+    )
 
 
 def _half_normal_pdf(r: np.ndarray, sigma: float) -> np.ndarray:

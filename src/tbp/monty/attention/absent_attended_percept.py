@@ -14,7 +14,6 @@ from typing import Protocol
 
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
 
 from tbp.monty.attention.telemetry import AttentionSystemTelemetry
 from tbp.monty.attention.voxel_grid import Voxel, VoxelGrid
@@ -69,24 +68,25 @@ class NoopAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
 class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
     """Emit AbsentAttendedPercepts when no surface is visible in a top-down voxel.
 
+    Requires at least one :class:`DepthObservation` (e.g. from
+    ``DepthAttentionSM``) whenever top-down attention voxels are active.
+
     Rules:
         - Only positively weighted voxels tagged ``top_down`` represent live
           expectations. If there are none, returns ``None`` (no absent attended
           percept emitted).
-        - When ``depth_observations`` are provided (from a wide receptive-field
-          depth sensor module such as ``DepthAttentionSM``), evaluates both
-          visibility and occlusion directly over the full 3D point cloud of
-          observed on-object pixels:
-            1. **Visibility (hit)**: True if any observed 3D point lands inside
-               an active top-down voxel.
+        - Evaluates both visibility and occlusion directly over the full 3D point
+          clouds of ``depth_observations`` within the Chebyshev neighborhood
+          (default radius 1, i.e. the 3x3x3 voxel cube) around active top-down
+          voxels:
+            1. **Visibility (hit)**: True if any observed 3D point lands within
+               ``neighborhood_radius`` voxels (Chebyshev distance) of an active
+               top-down voxel.
             2. **Occlusion**: If not hit, True if any observed 3D point lies
                strictly between its sensor and the attended top-down voxel box
                along a camera ray entering that box. An occluded goal yields no
                evidence of empty space, so no ``AbsentAttendedPercept`` is
                emitted.
-        - When ``depth_observations`` are not provided, falls back to checking
-          on-object CMP SM percepts (``is_from_sm()``, ``get_on_object()``,
-          ``location is not None``) for voxel membership (no occlusion check).
         - Clears the ``top_down`` tag on all evaluated top-down voxels
           regardless of hit, occlusion, or miss so each expectation is
           evaluated once.
@@ -100,29 +100,22 @@ class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
           stays intact.
     """
 
-    @staticmethod
-    def _local_attention_box(
-        td_voxels: pd.DataFrame,
-        target: Voxel,
-        voxel_size: float,
-    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-        """Return the world-space AABB [box_min, box_max] around the target voxel.
+    def __init__(self, neighborhood_radius: int = 1) -> None:
+        """Initialize the policy.
 
-        Includes all active top-down voxels within Chebyshev distance 1 of
-        ``target`` (so a single top-down voxel gives its exact 1x1x1 box and a
-        3x3x3 Gaussian-like cube gives its exact 3x3x3 box, without spanning
-        unrelated disjoint top-down goals).
+        Args:
+            neighborhood_radius: Chebyshev voxel radius around each top-down
+                voxel used for hit detection and the occlusion AABB. Defaults
+                to ``1`` (a 3x3x3 voxel cube, e.g. 15x15x15 mm at 5 mm voxels).
 
-        Returns:
-            Tuple ``(box_min, box_max)`` of shape ``(3,)`` float64 arrays.
+        Raises:
+            ValueError: If ``neighborhood_radius`` is negative.
         """
-        coords = td_voxels.index.to_frame(index=False).to_numpy(dtype=np.int64)
-        target_arr = np.asarray(target, dtype=np.int64)
-        local_mask = np.max(np.abs(coords - target_arr), axis=1) <= 1
-        local_coords = coords[local_mask]
-        box_min = local_coords.min(axis=0).astype(np.float64) * voxel_size
-        box_max = (local_coords.max(axis=0).astype(np.float64) + 1.0) * voxel_size
-        return box_min, box_max
+        if neighborhood_radius < 0:
+            raise ValueError(
+                f"neighborhood_radius must be >= 0, got {neighborhood_radius}."
+            )
+        self._neighborhood_radius = neighborhood_radius
 
     @staticmethod
     def _ray_intersects_box_behind_points(
@@ -166,10 +159,10 @@ class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
     @classmethod
     def _is_occluded_by_depth(
         cls,
-        td_voxels: pd.DataFrame,
         target: Voxel,
         voxel_size: float,
         depth_observations: Sequence[DepthObservation],
+        neighborhood_radius: int = 1,
     ) -> bool:
         """Return True if any depth point occludes the attended voxel box.
 
@@ -177,7 +170,9 @@ class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
             True if a foreground surface blocks line of sight into the attended
             top-down box from any depth observation's sensor position.
         """
-        box_min, box_max = cls._local_attention_box(td_voxels, target, voxel_size)
+        target_arr = np.asarray(target, dtype=np.float64)
+        box_min = (target_arr - neighborhood_radius) * voxel_size
+        box_max = (target_arr + neighborhood_radius + 1.0) * voxel_size
         for obs in depth_observations:
             if len(obs.points_3d) == 0:
                 continue
@@ -203,39 +198,32 @@ class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
         if td.empty:
             return None
 
+        if not depth_observations:
+            raise ValueError(
+                "TopDownAbsentAttendedPerceptPolicy requires at least one "
+                "DepthObservation (e.g. from DepthAttentionSM) whenever top-down "
+                "attention voxels are active."
+            )
+
         target = td["weight"].idxmax()
         weight = float(td.loc[target, "weight"])
         center = voxel_grid.voxel_centers([target])[0]
 
-        if depth_observations:
-            hit = any(
-                len(obs.points_3d) > 0
-                and bool(voxel_grid.top_down_at_points(obs.points_3d).any())
-                for obs in depth_observations
+        hit = any(
+            len(obs.points_3d) > 0
+            and bool(
+                voxel_grid.top_down_at_points(
+                    obs.points_3d, neighborhood=self._neighborhood_radius
+                ).any()
             )
-            occluded = (not hit) and self._is_occluded_by_depth(
-                td_voxels=td,
-                target=target,
-                voxel_size=voxel_grid.voxel_size,
-                depth_observations=depth_observations,
-            )
-        else:
-            on_object_percepts = [
-                p
-                for p in percepts
-                if p is not None
-                and p.is_from_sm()
-                and p.get_on_object()
-                and p.location is not None
-            ]
-            if on_object_percepts:
-                points = np.array(
-                    [p.location for p in on_object_percepts], dtype=np.float64
-                )
-                hit = bool(voxel_grid.top_down_at_points(points).any())
-            else:
-                hit = False
-            occluded = False
+            for obs in depth_observations
+        )
+        occluded = (not hit) and self._is_occluded_by_depth(
+            target=target,
+            voxel_size=voxel_grid.voxel_size,
+            depth_observations=depth_observations,
+            neighborhood_radius=self._neighborhood_radius,
+        )
 
         if telemetry is not None:
             telemetry.absent_attended_percept(
@@ -261,7 +249,6 @@ class TopDownAbsentAttendedPerceptPolicy(AbsentAttendedPerceptPolicy):
                 info={
                     "voxel": target,
                     "weight": weight,
-                    "voxel_size": voxel_grid.voxel_size,
                     "source": "attention",
                 },
             )

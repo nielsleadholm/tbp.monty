@@ -1265,12 +1265,13 @@ class EvidenceLMAbsentAttendedPerceptTest(BaseGraphTest):
         )
 
     def test_absent_attended_percept_two_zone_cull_and_taper(self) -> None:
-        # With voxel_size=0.05 (cull_distance=voxel_size/2=0.025) and
+        # With absent_attended_percept_cull_distance=0.025 and
         # max_match_distance=0.25:
         #   - d <= 0.025 -> culled
         #   - 0.025 < d < 0.25 -> tapered linearly from -5.0 to 0.0
         #   - d >= 0.25 -> clamped (0.0)
         lm = self._build_i_vs_dotless_i_lm()
+        lm.hypotheses_updater.absent_attended_percept_cull_distance = 0.025
         for obs in self._make_stem_obs([0.0, 1.0, 2.0, 3.0]):
             lm.add_lm_processing_to_buffer_stats(lm_processed=True)
             lm.matching_step(self.ctx, [obs])
@@ -1283,7 +1284,6 @@ class EvidenceLMAbsentAttendedPerceptTest(BaseGraphTest):
         absent_taper_percept = AbsentAttendedPercept(
             location=np.array([0.1375, 4.5, 0.0]),
             sender_id="patch",
-            info={"voxel_size": 0.05},
         )
         lm.add_lm_processing_to_buffer_stats(lm_processed=True)
         lm.matching_step(self.ctx, [absent_taper_percept])

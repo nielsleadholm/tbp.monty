@@ -486,6 +486,29 @@ class VoxelGridTopDownTest(unittest.TestCase):
         )
         self.assertEqual(len(grid.top_down_at_points(np.empty((0, 3)))), 0)
 
+    def test_top_down_at_points_chebyshev_neighborhood(self) -> None:
+        grid = VoxelGrid(
+            voxel_size=0.01,
+            voxels=[(0, 0, 0), (5, 0, 0)],
+            weights=np.array([1.0, -1.0]),
+            top_down=np.array([True, True]),
+        )
+        points = np.array(
+            [
+                [0.005, 0.005, 0.005],  # exact center voxel (0, 0, 0)
+                [0.015, 0.015, 0.015],  # corner neighbor (1, 1, 1) -> Chebyshev 1
+                [-0.005, 0.005, 0.005],  # face neighbor (-1, 0, 0) -> Chebyshev 1
+                [0.025, 0.005, 0.005],  # distance 2 -> outside neighborhood
+                [0.055, 0.005, 0.005],  # inhibited voxel (5, 0, 0) -> ignored
+            ]
+        )
+        nptest.assert_array_equal(
+            grid.top_down_at_points(points, neighborhood=1),
+            np.array([True, True, True, False, False]),
+        )
+        with self.assertRaises(ValueError):
+            grid.top_down_at_points(points, neighborhood=-1)
+
     def test_from_pandas_defaults_missing_top_down_to_false(self) -> None:
         df = pd.DataFrame(
             {"weight": [0.5]},

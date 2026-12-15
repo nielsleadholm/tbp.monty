@@ -342,13 +342,6 @@ class EvidenceGraphLM(GraphLM):
             tolerances=self.tolerances,
         )
         self.hypotheses_updater = hypotheses_updater_class(**hypotheses_updater_args)
-        if isinstance(self.hypotheses_updater, DefaultHypothesesUpdater):
-            logger.info(
-                "%s initialized with DefaultHypothesesUpdater; "
-                "absent-attended-percept matching requires "
-                "BurstSamplingHypothesesUpdater.",
-                self.learning_module_id,
-            )
         self.hypotheses_updater_telemetry: HypothesesUpdaterTelemetry = {}
 
         # TODO: make this part of `__init__()` after `reset_stm()` is removed.
@@ -447,7 +440,7 @@ class EvidenceGraphLM(GraphLM):
         return None
 
     def propose_region(self) -> AttentionRegion:
-        """Return a Gaussian-like attention region around proposed goals.
+        """Return a top-down attention region around proposed goals.
 
         Only tags the region ``top_down=True`` (enabling absent attended percepts
         on missed goals) once the current MLH has reached
@@ -460,7 +453,7 @@ class EvidenceGraphLM(GraphLM):
         allow_top_down = (
             mlh_age is None or mlh_age >= self.min_mlh_age_for_absent_attended_percept
         )
-        return AttentionRegion.gaussian_like(
+        return AttentionRegion.uniform(
             locations=np.array([goal.location for goal in self._goals]),
             weight=AttentionRegion.MAX_WEIGHT,
             top_down=allow_top_down,
@@ -1139,14 +1132,11 @@ class EvidenceGraphLM(GraphLM):
         )
 
         for absent_percept in absent_percepts:
-            voxel_size = getattr(absent_percept, "info", {}).get("voxel_size")
-            cull_distance = float(voxel_size) / 2.0 if voxel_size is not None else None
             updated, telemetry = (
                 self.hypotheses_updater.process_absent_attended_percept(
                     hypotheses=self._hypotheses[graph_id],
                     graph_id=graph_id,
                     input_channel=absent_percept.sender_id,
-                    cull_distance=cull_distance,
                 )
             )
             if telemetry is not None:

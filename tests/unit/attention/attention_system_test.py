@@ -17,6 +17,7 @@ import pandas as pd
 from hypothesis import given
 
 from tbp.monty.attention.absent_attended_percept import (
+    DepthObservation,
     TopDownAbsentAttendedPerceptPolicy,
 )
 from tbp.monty.attention.attention_system import (
@@ -335,9 +336,18 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         # Pooling uses `any` for top_down -> (1, 1, 1) is top-down, (5, 5, 5) is not.
         self.assertEqual(list(system._grid.top_down_voxels().index), [(1, 1, 1)])
 
-        # Attend with a percept landing in the bottom-up voxel -> miss ->
+        # Attend with a depth observation landing in the bottom-up voxel -> miss ->
         # AbsentAttendedPercept!
-        out = system.attend([make_msg([0.055, 0.055, 0.055])])
+        depth_miss = [
+            DepthObservation(
+                sensor_module_id="attention_patch",
+                points_3d=np.array([[0.055, 0.055, 0.055]]),
+                sensor_position=np.array([0.055, 0.055, 0.0]),
+            )
+        ]
+        out = system.attend(
+            [make_msg([0.055, 0.055, 0.055])], depth_observations=depth_miss
+        )
         self.assertEqual(len(out), 1)
         self.assertIsInstance(out[0], AbsentAttendedPercept)
         np.testing.assert_allclose(out[0].location, np.array([0.015, 0.015, 0.015]))
@@ -350,7 +360,7 @@ class DefaultAttentionSystemTest(unittest.TestCase):
         self.assertFalse(out2[0].is_absent_attended_percept())
         self.assertTrue(out2[0].process_features_in_lm)
 
-    def test_gaussian_like_region_hits_neighbor_and_absent_uses_center_voxel(
+    def test_top_down_neighborhood_hits_neighbor_and_absent_uses_center_voxel(
         self,
     ) -> None:
         def make_msg(loc: list[float], *, on_object: bool = True) -> Message:
@@ -374,26 +384,42 @@ class DefaultAttentionSystemTest(unittest.TestCase):
             absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
         )
         goal_loc = np.array([[0.012, 0.022, 0.032]])  # center voxel (2, 4, 6)
-        region = AttentionRegion.gaussian_like(
-            goal_loc, weight=AttentionRegion.MAX_WEIGHT, spacing=0.005, top_down=True
+        region = AttentionRegion.uniform(
+            goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
         )
         system.step([], [region])
 
         td = system._grid.top_down_voxels()
-        self.assertEqual(len(td), 27)
+        self.assertEqual(len(td), 1)
         self.assertEqual(float(td.loc[(2, 4, 6), "weight"]), 1.0)
-        self.assertEqual(int((td["weight"] == 0.5).sum()), 26)
 
-        # Case 1: percept lands in a corner neighbor voxel (3, 5, 7) -> HIT!
-        hit_out = system.attend([make_msg([0.017, 0.027, 0.037])])
+        # Case 1: depth point lands in a corner neighbor voxel (3, 5, 7) -> HIT!
+        hit_depth = [
+            DepthObservation(
+                sensor_module_id="attention_patch",
+                points_3d=np.array([[0.017, 0.027, 0.037]]),
+                sensor_position=np.array([0.012, 0.022, 0.0]),
+            )
+        ]
+        hit_out = system.attend(
+            [make_msg([0.017, 0.027, 0.037])], depth_observations=hit_depth
+        )
         self.assertEqual(len(hit_out), 1)
         self.assertFalse(hit_out[0].is_absent_attended_percept())
-        # All 27 top-down flags were consumed.
         self.assertTrue(system._grid.top_down_voxels().empty)
 
         # Case 2: re-propose and miss -> AbsentAttendedPercept at center (2, 4, 6)!
         system.step([], [region])
-        miss_out = system.attend([make_msg([0.2, 0.2, 0.2])])
+        miss_depth = [
+            DepthObservation(
+                sensor_module_id="attention_patch",
+                points_3d=np.array([[0.2, 0.2, 0.2]]),
+                sensor_position=np.array([0.012, 0.022, 0.0]),
+            )
+        ]
+        miss_out = system.attend(
+            [make_msg([0.2, 0.2, 0.2])], depth_observations=miss_depth
+        )
         self.assertEqual(len(miss_out), 1)
         self.assertIsInstance(miss_out[0], AbsentAttendedPercept)
         np.testing.assert_allclose(

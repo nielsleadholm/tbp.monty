@@ -182,11 +182,9 @@ class MontyBase(Monty):
             sensor_module.update_state(agent_state)
             sm_output = sensor_module.step(ctx, raw_obs, self.is_motor_only_step)
             sensor_module_outputs.append(sm_output)
-            depth_getter = getattr(sensor_module, "depth_observation", None)
-            if callable(depth_getter):
-                depth_obs = depth_getter()
-                if isinstance(depth_obs, DepthObservation):
-                    depth_observations.append(depth_obs)
+            depth_obs = sensor_module.depth_observation()
+            if isinstance(depth_obs, DepthObservation):
+                depth_observations.append(depth_obs)
         # Aggregate LM outputs here to be input to higher level LM at next step
         learning_module_outputs = []
         for learning_module in self.learning_modules:

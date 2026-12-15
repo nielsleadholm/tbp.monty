@@ -422,7 +422,7 @@ class PredictsSurfaceTest(TestCase):
             feature_evidence_scorer=Mock(),
         )
 
-    def test_predicts_surface_inside_boundary_outside_and_empty(self) -> None:
+    def test_nearest_node_distances_and_empty(self) -> None:
         displacer = self._make_displacer(
             {"patch": np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])},
             max_match_distance=0.05,
@@ -431,27 +431,29 @@ class PredictsSurfaceTest(TestCase):
             evidence=np.array([1.0, 1.0, 1.0, 1.0]),
             locations=np.array(
                 [
-                    [0.0, 0.0, 0.0],  # exact node (dist = 0)
-                    [0.05, 0.0, 0.0],  # exact boundary (dist == max_match_distance)
-                    [0.051, 0.0, 0.0],  # just outside
-                    [0.5, 0.5, 0.5],  # far away
+                    [0.0, 0.0, 0.0],
+                    [0.05, 0.0, 0.0],
+                    [0.051, 0.0, 0.0],
+                    [0.5, 0.0, 0.0],
                 ]
             ),
             poses=np.tile(np.eye(3), (4, 1, 1)),
             possible=np.zeros(4, dtype=bool),
         )
-        mask = displacer.predicts_surface(hyps, "obj0", "patch")
-        np.testing.assert_array_equal(mask, np.array([True, True, False, False]))
+        dists = displacer.nearest_node_distances(hyps, "obj0", "patch")
+        np.testing.assert_allclose(dists, np.array([0.0, 0.05, 0.051, 0.5]))
 
-        empty_mask = displacer.predicts_surface(Hypotheses.empty(), "obj0", "patch")
-        self.assertEqual(empty_mask.shape, (0,))
-        self.assertEqual(empty_mask.dtype, np.bool_)
+        empty_dists = displacer.nearest_node_distances(
+            Hypotheses.empty(), "obj0", "patch"
+        )
+        self.assertEqual(empty_dists.shape, (0,))
+        self.assertEqual(empty_dists.dtype, np.float64)
 
-    def test_predicts_surface_consults_only_requested_channel(self) -> None:
+    def test_nearest_node_distances_consults_only_requested_channel(self) -> None:
         displacer = self._make_displacer(
             {
                 "channel_a": np.array([[0.0, 0.0, 0.0]]),
-                "channel_b": np.array([[5.0, 5.0, 5.0]]),
+                "channel_b": np.array([[5.0, 0.0, 0.0]]),
             },
             max_match_distance=0.1,
         )
@@ -461,44 +463,11 @@ class PredictsSurfaceTest(TestCase):
             poses=np.eye(3).reshape(1, 3, 3),
             possible=np.array([False]),
         )
-        np.testing.assert_array_equal(
-            displacer.predicts_surface(hyps, "obj0", "channel_a"), np.array([True])
-        )
-        np.testing.assert_array_equal(
-            displacer.predicts_surface(hyps, "obj0", "channel_b"), np.array([False])
-        )
-
-    def test_surface_nearness_linear_profile_and_empty(self) -> None:
-        displacer = self._make_displacer(
-            {"patch": np.array([[0.0, 0.0, 0.0]])},
-            max_match_distance=0.01,
-        )
-        hyps = Hypotheses(
-            evidence=np.ones(5),
-            locations=np.array(
-                [
-                    [0.0, 0.0, 0.0],  # d = 0.000 -> nearness 1.0
-                    [0.0025, 0.0, 0.0],  # d = 0.0025 -> nearness 0.75
-                    [0.005, 0.0, 0.0],  # d = 0.005 -> nearness 0.5
-                    [0.01, 0.0, 0.0],  # d = max_match_distance -> nearness 0.0
-                    [0.05, 0.0, 0.0],  # d > max_match_distance -> nearness 0.0
-                ]
-            ),
-            poses=np.tile(np.eye(3), (5, 1, 1)),
-            possible=np.zeros(5, dtype=bool),
-        )
-        nearness = displacer.surface_nearness(hyps, "obj0", "patch")
-        np.testing.assert_allclose(nearness, np.array([1.0, 0.75, 0.5, 0.0, 0.0]))
-
-        # Custom max_distance (e.g. attention voxel half-size 2.5 mm) overrides
-        # max_match_distance (10 mm).
-        strict_nearness = displacer.surface_nearness(
-            hyps, "obj0", "patch", max_distance=0.0025
+        np.testing.assert_allclose(
+            displacer.nearest_node_distances(hyps, "obj0", "channel_a"),
+            np.array([0.0]),
         )
         np.testing.assert_allclose(
-            strict_nearness, np.array([1.0, 0.0, 0.0, 0.0, 0.0])
+            displacer.nearest_node_distances(hyps, "obj0", "channel_b"),
+            np.array([5.0]),
         )
-
-        empty_nearness = displacer.surface_nearness(Hypotheses.empty(), "obj0", "patch")
-        self.assertEqual(empty_nearness.shape, (0,))
-        self.assertEqual(empty_nearness.dtype, np.float64)

@@ -700,9 +700,9 @@ class EvidenceLMTest(BaseGraphTest):
             exp.model._goals = exp.model._attention_system.step(
                 [void_goal], [lm.propose_region()]
             )
-            # Gaussian-like region produces 27 top-down voxels (1 at 1.0, 26 at 0.5).
+            # Top-down goal produces a single active top-down voxel (weight 1.0).
             td = exp.model._attention_system._grid.top_down_voxels()
-            self.assertEqual(len(td), 27)
+            self.assertEqual(len(td), 1)
             exp.model._step_motor_system(ctx, obs, prop)
             jump_actions = exp.model._actions
             self.assertTrue(

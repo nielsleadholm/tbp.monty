@@ -182,67 +182,6 @@ class MontyBasePrivateTest(unittest.TestCase):
         combined = self.monty_base._combine_inputs([absent_sm], [lm_msg])
         self.assertEqual(combined, [absent_sm])
 
-    def test_peripheral_sm_hit_suppresses_absent_without_sending_features_to_lm0(
-        self,
-    ) -> None:
-        attention = DefaultAttentionSystem(
-            voxel_size=0.005,
-            absent_attended_percept_policy=TopDownAbsentAttendedPerceptPolicy(),
-        )
-        goal_loc = np.array([[0.012, 0.022, 0.032]])
-        attention.step(
-            [],
-            [
-                AttentionRegion.gaussian_like(
-                    goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
-                )
-            ],
-        )
-
-        # SM0 (wired to LM0) is off-object; SM2 (peripheral, NOT wired to LM0)
-        # observes the object inside one of the 26 neighboring top-down voxels.
-        sm0_off_obj = Message(
-            location=np.array([0.012, 0.022, 0.050]),
-            morphological_features={"on_object": 0.0},
-            non_morphological_features={},
-            confidence=1.0,
-            pass_message=True,
-            sender_id="sm1",
-            sender_type="SM",
-            process_features_in_lm=False,
-        )
-        periph_on_obj = Message(
-            location=np.array([0.016, 0.026, 0.032]),
-            morphological_features={
-                "pose_vectors": SurfacePoseVectors(np.eye(3)),
-                "pose_fully_defined": True,
-                "on_object": 1.0,
-            },
-            non_morphological_features={},
-            confidence=1.0,
-            pass_message=True,
-            sender_id="sm2",
-            sender_type="SM",
-            process_features_in_lm=True,
-        )
-        self.sm1.step.return_value = sm0_off_obj
-        self.sm2.step.return_value = periph_on_obj
-        self.monty_base._attention_system = attention
-        self.monty_base.motor_system.motor_only_step = False
-        # Only SM0 (index 0) is wired to LM0; peripheral SM (index 1) is unwired.
-        self.monty_base.sm_to_lm_matrix = [[0], [], []]
-        self.monty_base.lm_to_lm_matrix = None
-
-        obs = {"agent_id_0": {"sm1": {}, "sm2": {}}}
-        prop = {"agent_id_0": MagicMock()}
-        self.monty_base.aggregate_sensory_inputs(MagicMock(), obs, prop)
-
-        lm0_inputs = self.monty_base._collect_inputs_to_lm(0)
-        self.assertEqual(len(lm0_inputs), 1)
-        self.assertFalse(is_absent_attended_percept_step(lm0_inputs))
-        self.assertTrue(is_location_only_step(lm0_inputs))
-        self.assertTrue(attention._grid.top_down_voxels().empty)
-
     def test_occluded_top_down_goal_passes_foreground_percept_to_lm(self) -> None:
         attention = DefaultAttentionSystem(
             voxel_size=0.005,
@@ -252,7 +191,7 @@ class MontyBasePrivateTest(unittest.TestCase):
         attention.step(
             [],
             [
-                AttentionRegion.gaussian_like(
+                AttentionRegion.uniform(
                     goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
                 )
             ],
@@ -321,11 +260,11 @@ class MontyBasePrivateTest(unittest.TestCase):
         obs = {"agent_id_0": {"sm1": {}, "sm2": {}}}
         prop = {"agent_id_0": MagicMock()}
 
-        # 1) Hit inside 3x3x3 top-down cube via DepthObservation -> suppresses absent
+        # 1) Hit inside 3x3x3 neighborhood via DepthObservation -> suppresses absent
         attention.step(
             [],
             [
-                AttentionRegion.gaussian_like(
+                AttentionRegion.uniform(
                     goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
                 )
             ],
@@ -340,11 +279,11 @@ class MontyBasePrivateTest(unittest.TestCase):
         self.assertFalse(is_absent_attended_percept_step(lm0_inputs))
         self.assertTrue(is_location_only_step(lm0_inputs))
 
-        # 2) Occluder in front of 3x3x3 cube via DepthObservation -> suppresses absent
+        # 2) Occluder in front of 3x3x3 box via DepthObservation -> suppresses absent
         attention.step(
             [],
             [
-                AttentionRegion.gaussian_like(
+                AttentionRegion.uniform(
                     goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
                 )
             ],
@@ -363,7 +302,7 @@ class MontyBasePrivateTest(unittest.TestCase):
         attention.step(
             [],
             [
-                AttentionRegion.gaussian_like(
+                AttentionRegion.uniform(
                     goal_loc, weight=AttentionRegion.MAX_WEIGHT, top_down=True
                 )
             ],

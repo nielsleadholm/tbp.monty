@@ -82,17 +82,12 @@ class GraphLMProposeRegionTest(unittest.TestCase):
 
         proposed_region = lm.propose_region()
 
-        self.assertEqual(len(proposed_region), 27 * len(goals))
-        self.assertTrue(np.all(proposed_region.top_down))
+        self.assertEqual(len(proposed_region), len(goals))
+        self.assertFalse(np.any(proposed_region.top_down))
         for i, g in enumerate(goals):
             assert g.location is not None, "Goal location should not be None"
-            start = i * 27
-            np.testing.assert_array_equal(proposed_region.locations[start], g.location)
-            self.assertEqual(proposed_region.weights[start], AttentionRegion.MAX_WEIGHT)
-            np.testing.assert_array_equal(
-                proposed_region.weights[start + 1 : start + 27],
-                np.full(26, AttentionRegion.MAX_WEIGHT / 2.0),
-            )
+            np.testing.assert_array_equal(proposed_region.locations[i], g.location)
+            self.assertEqual(proposed_region.weights[i], AttentionRegion.MAX_WEIGHT)
 
     def test_returns_empty_attention_region_if_has_no_goals(self) -> None:
         lm = GraphLM()

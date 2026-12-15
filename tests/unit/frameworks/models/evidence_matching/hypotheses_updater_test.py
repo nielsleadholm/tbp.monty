@@ -169,7 +169,7 @@ class DefaultHypothesesUpdaterGetAllInformedPosesTest(TestCase):
 
 
 class DefaultHypothesesUpdaterAbsentAttendedPerceptTest(TestCase):
-    def test_process_absent_attended_percept_warns_once_and_returns_unchanged(
+    def test_process_absent_attended_percept_returns_unchanged(
         self,
     ) -> None:
         updater = DefaultHypothesesUpdater(
@@ -185,28 +185,7 @@ class DefaultHypothesesUpdaterAbsentAttendedPerceptTest(TestCase):
             possible=np.array([False, True]),
         )
 
-        with self.assertLogs(
-            "tbp.monty.frameworks.models.evidence_matching.hypotheses_updater",
-            level="WARNING",
-        ) as logs:
-            out1, tel1 = updater.process_absent_attended_percept(
-                hyps, "obj0", "patch"
-            )
-            out2, tel2 = updater.process_absent_attended_percept(
-                hyps, "obj0", "patch"
-            )
+        out, tel = updater.process_absent_attended_percept(hyps, "obj0", "patch")
 
-        self.assertIs(out1, hyps)
-        self.assertIs(out2, hyps)
-        self.assertEqual(tel1, {"mlh_prediction_error": None})
-        self.assertEqual(tel2, {"mlh_prediction_error": None})
-        self.assertEqual(len(logs.records), 1)
-
-        # After reset, warns once again.
-        updater.reset()
-        with self.assertLogs(
-            "tbp.monty.frameworks.models.evidence_matching.hypotheses_updater",
-            level="WARNING",
-        ) as logs_after_reset:
-            updater.process_absent_attended_percept(hyps, "obj0", "patch")
-        self.assertEqual(len(logs_after_reset.records), 1)
+        self.assertIs(out, hyps)
+        self.assertEqual(tel, {"mlh_prediction_error": None})
