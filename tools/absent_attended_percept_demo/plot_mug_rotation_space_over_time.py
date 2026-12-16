@@ -793,8 +793,25 @@ def plot_coverage_summary(
         cy = [float(s["coverage_pct"]) for s in ctrl["steps"]]
         ax_x = [int(s["mstep"]) for s in aap["steps"]]
         ax_y = [float(s["coverage_pct"]) for s in aap["steps"]]
+
+        c_jx = [int(s["mstep"]) for s in ctrl["steps"] if s.get("is_jump_step")]
+        c_jy = [
+            float(s["coverage_pct"]) for s in ctrl["steps"] if s.get("is_jump_step")
+        ]
+        a_jx = [int(s["mstep"]) for s in aap["steps"] if s.get("is_jump_step")]
+        a_jy = [float(s["coverage_pct"]) for s in aap["steps"] if s.get("is_jump_step")]
         aap_fire_x = [int(s["mstep"]) for s in aap["steps"] if s["is_aap"]]
-        aap_fire_y = [float(s["coverage_pct"]) for s in aap["steps"] if s["is_aap"]]
+
+        # Vertical dotted orange lines where an AAP fired
+        for st in aap_fire_x:
+            ax.axvline(
+                st,
+                color=COLOR_AAP_EVENT,
+                linestyle=":",
+                linewidth=1.1,
+                alpha=0.75,
+                zorder=2,
+            )
 
         ax.plot(
             cx,
@@ -802,6 +819,7 @@ def plot_coverage_summary(
             color=COLOR_CTRL,
             linewidth=1.7,
             label=f"Control ({ctrl['monty_matching_steps']} st)",
+            zorder=3,
         )
         ax.plot(
             ax_x,
@@ -809,21 +827,57 @@ def plot_coverage_summary(
             color=COLOR_AAP,
             linewidth=2.0,
             label=f"AAP ({aap['monty_matching_steps']} st)",
+            zorder=4,
         )
-        if aap_fire_x:
+
+        # Green circles on EVERY hypothesis-testing jump (Control and AAP)
+        if c_jx:
             ax.scatter(
-                aap_fire_x,
-                aap_fire_y,
-                marker="X",
-                s=36,
-                color=COLOR_AAP_EVENT,
-                edgecolors="white",
-                linewidths=0.4,
+                c_jx,
+                c_jy,
+                marker="o",
+                s=26,
+                color=COLOR_HANDLE,
+                edgecolors=COLOR_CTRL,
+                linewidths=0.8,
+                alpha=0.85,
                 zorder=5,
-                label="AAP fired",
             )
-        ax.scatter([cx[-1]], [cy[-1]], marker="o", s=34, color=COLOR_CTRL, zorder=6)
-        ax.scatter([ax_x[-1]], [ax_y[-1]], marker="D", s=34, color=COLOR_AAP, zorder=6)
+        if a_jx:
+            ax.scatter(
+                a_jx,
+                a_jy,
+                marker="o",
+                s=30,
+                color=COLOR_HANDLE,
+                edgecolors=COLOR_AAP,
+                linewidths=0.9,
+                alpha=0.95,
+                zorder=6,
+            )
+
+        # Convergence endpoints
+        ax.scatter(
+            [cx[-1]],
+            [cy[-1]],
+            marker="s",
+            s=32,
+            color=COLOR_CTRL,
+            edgecolors="white",
+            linewidths=0.6,
+            zorder=7,
+        )
+        ax.scatter(
+            [ax_x[-1]],
+            [ax_y[-1]],
+            marker="D",
+            s=34,
+            color=COLOR_AAP,
+            edgecolors="white",
+            linewidths=0.6,
+            zorder=7,
+        )
+
         ax.set_ylim(0, 108)
         ax.set_title(
             f"{short_exp_label(pair['experiment'])} (ep {pair['episode']})",
@@ -839,15 +893,70 @@ def plot_coverage_summary(
     for extra_ax in ax_list[n + 1 :]:
         extra_ax.set_visible(False)
 
+    legend_handles = [
+        mlines.Line2D([], [], color=COLOR_CTRL, linewidth=2.0, label="Control"),
+        mlines.Line2D([], [], color=COLOR_AAP, linewidth=2.2, label="AAP"),
+        mlines.Line2D(
+            [],
+            [],
+            color="none",
+            marker="o",
+            markersize=6.8,
+            markerfacecolor=COLOR_HANDLE,
+            markeredgecolor="#1E293B",
+            markeredgewidth=0.8,
+            label="Hypothesis-Testing Jump (Control or AAP)",
+        ),
+        mlines.Line2D(
+            [],
+            [],
+            color=COLOR_AAP_EVENT,
+            linestyle=":",
+            linewidth=1.3,
+            label="AAP Fired (Empty-Space Miss)",
+        ),
+        mlines.Line2D(
+            [],
+            [],
+            color="none",
+            marker="s",
+            markersize=6.0,
+            markerfacecolor=COLOR_CTRL,
+            markeredgecolor="white",
+            label="Control Converged",
+        ),
+        mlines.Line2D(
+            [],
+            [],
+            color="none",
+            marker="D",
+            markersize=6.0,
+            markerfacecolor=COLOR_AAP,
+            markeredgecolor="white",
+            label="AAP Converged",
+        ),
+    ]
+    fig.legend(
+        handles=legend_handles,
+        loc="lower center",
+        ncol=3,
+        frameon=True,
+        facecolor="white",
+        edgecolor="#CBD5E1",
+        fontsize=8.8,
+        bbox_to_anchor=(0.5, 0.008),
+    )
+
     fig.suptitle(
         "Progressive Narrowing of the 360° Mug Handle-Azimuth Hypothesis Space "
         "(rse=40)\n"
-        "% of 24 (15°) Azimuth Bins Still Containing Possible Hypotheses Over Time",
-        fontsize=12.8,
+        "% of 24 (15°) Azimuth Bins Occupied; Green Circles = Hypothesis-Testing "
+        "Jumps, Orange Lines = AAP Fired",
+        fontsize=12.6,
         fontweight="bold",
         y=0.985,
     )
-    fig.tight_layout(rect=[0.0, 0.01, 1.0, 0.93])
+    fig.tight_layout(rect=[0.0, 0.055, 1.0, 0.935])
     fig.savefig(output_path, dpi=200)
     plt.close(fig)
     return output_path
