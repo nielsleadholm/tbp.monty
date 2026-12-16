@@ -19,7 +19,10 @@ segments:
   - Control: dot (``o``)
   - AAP: diamond (``D``)
   - Blue connecting line: improvement with AAP (lower error / fewer steps)
-  - Pink connecting line: regression with AAP (higher error / more steps)
+  - Purple connecting line (matching steps): more steps with AAP, but symmetry
+    declaration correctly switched from ``True`` to ``False``
+  - Pink connecting line: regression with AAP (higher error / more steps without
+    fixing a false symmetry declaration)
 
 Usage:
     .venv/bin/python tools/absent_attended_percept_demo/plot_mug_rse40_analysis.py \
@@ -60,6 +63,7 @@ CLUSTER_BG = {
 
 COLOR_IMPROVE = "#2563EB"  # vibrant blue (AAP improves)
 COLOR_REGRESS = "#EC4899"  # vibrant pink (AAP regresses)
+COLOR_SYM_FIXED = "#9333EA"  # rich purple (steps up, but false sym -> False)
 COLOR_TIE = "#94A3B8"  # neutral slate gray (unchanged)
 
 COLOR_CTRL_MARKER = "#334155"  # dark slate dot for Control
@@ -228,6 +232,7 @@ def _draw_directional_dumbbell_panel(
     unit: str,
     tie_tol: float = 1e-6,
     show_cluster_labels: bool = True,
+    highlight_sym_fixed_regressions: bool = False,
     xlim: tuple[float, float] | None = None,
     xticks: list[float] | None = None,
 ) -> None:
@@ -241,14 +246,24 @@ def _draw_directional_dumbbell_panel(
     for cluster in present_clusters:
         sub = df[df["cluster"] == cluster].copy()
         delta = sub[aap_col] - sub[ctrl_col]
-        # Order within cluster: improvements (blue) -> ties -> regressions (pink)
+        sym_fixed = (
+            (
+                (delta > tie_tol)
+                & sub["ctrl_sym"].astype(bool)
+                & ~sub["aap_sym"].astype(bool)
+            ).to_numpy(dtype=bool)
+            if highlight_sym_fixed_regressions
+            else np.zeros(len(sub), dtype=bool)
+        )
+        # Order within cluster: blue improvements -> ties -> purple sym-fixed -> pink
         cat_rank = np.where(
             delta < -tie_tol,
             0,
-            np.where(delta > tie_tol, 2, 1),
+            np.where(sym_fixed, 2, np.where(delta > tie_tol, 3, 1)),
         )
         sub["_cat"] = cat_rank
         sub["_delta"] = delta
+        sub["_sym_fixed"] = sym_fixed
         sub = sub.sort_values(
             ["_cat", "_delta", ctrl_col], ascending=[True, True, False]
         ).reset_index(drop=True)
@@ -272,10 +287,11 @@ def _draw_directional_dumbbell_panel(
         deltas = a_vals - c_vals
 
         imp_mask = deltas < -tie_tol
-        reg_mask = deltas > tie_tol
-        tie_mask = ~imp_mask & ~reg_mask
+        sym_fixed_mask = sub["_sym_fixed"].to_numpy(dtype=bool)
+        reg_mask = (deltas > tie_tol) & ~sym_fixed_mask
+        tie_mask = ~imp_mask & ~sym_fixed_mask & ~reg_mask
 
-        # Connecting segments: ties first, then regressions, then improvements
+        # Connecting segments: ties -> pink regressions -> purple sym-fixed -> blue
         for yi, cv, av in zip(
             ys[tie_mask], c_vals[tie_mask], a_vals[tie_mask], strict=True
         ):
@@ -294,6 +310,20 @@ def _draw_directional_dumbbell_panel(
                 zorder=3,
             )
         for yi, cv, av in zip(
+            ys[sym_fixed_mask],
+            c_vals[sym_fixed_mask],
+            a_vals[sym_fixed_mask],
+            strict=True,
+        ):
+            ax.plot(
+                [cv, av],
+                [yi, yi],
+                color=COLOR_SYM_FIXED,
+                linewidth=1.85,
+                alpha=0.92,
+                zorder=4,
+            )
+        for yi, cv, av in zip(
             ys[imp_mask], c_vals[imp_mask], a_vals[imp_mask], strict=True
         ):
             ax.plot(
@@ -306,7 +336,6 @@ def _draw_directional_dumbbell_panel(
             )
 
         # Markers: Control = dot ('o'), AAP = diamond ('D')
-        # Ties
         if tie_mask.any():
             ax.scatter(
                 c_vals[tie_mask],
@@ -331,53 +360,34 @@ def _draw_directional_dumbbell_panel(
                 zorder=5,
             )
 
-        # Regressions (pink lines)
-        if reg_mask.any():
-            ax.scatter(
-                c_vals[reg_mask],
-                ys[reg_mask],
-                marker="o",
-                s=28,
-                color=COLOR_CTRL_MARKER,
-                edgecolors="white",
-                linewidths=0.5,
-                zorder=6,
-            )
-            ax.scatter(
-                a_vals[reg_mask],
-                ys[reg_mask],
-                marker="D",
-                s=30,
-                color=COLOR_REGRESS,
-                edgecolors="white",
-                linewidths=0.5,
-                zorder=7,
-            )
+        for mask, aap_color, z_aap in (
+            (reg_mask, COLOR_REGRESS, 7),
+            (sym_fixed_mask, COLOR_SYM_FIXED, 8),
+            (imp_mask, COLOR_IMPROVE, 7),
+        ):
+            if mask.any():
+                ax.scatter(
+                    c_vals[mask],
+                    ys[mask],
+                    marker="o",
+                    s=28,
+                    color=COLOR_CTRL_MARKER,
+                    edgecolors="white",
+                    linewidths=0.5,
+                    zorder=6,
+                )
+                ax.scatter(
+                    a_vals[mask],
+                    ys[mask],
+                    marker="D",
+                    s=30,
+                    color=aap_color,
+                    edgecolors="white",
+                    linewidths=0.5,
+                    zorder=z_aap,
+                )
 
-        # Improvements (blue lines)
-        if imp_mask.any():
-            ax.scatter(
-                c_vals[imp_mask],
-                ys[imp_mask],
-                marker="o",
-                s=28,
-                color=COLOR_CTRL_MARKER,
-                edgecolors="white",
-                linewidths=0.5,
-                zorder=6,
-            )
-            ax.scatter(
-                a_vals[imp_mask],
-                ys[imp_mask],
-                marker="D",
-                s=30,
-                color=COLOR_IMPROVE,
-                edgecolors="white",
-                linewidths=0.5,
-                zorder=7,
-            )
-
-        # Cluster mean reference ticks at bottom of each cluster band
+        # Cluster mean reference lines
         c_mean = float(np.nanmean(c_vals))
         a_mean = float(np.nanmean(a_vals))
         ax.plot(
@@ -401,17 +411,21 @@ def _draw_directional_dumbbell_panel(
 
         # Inline cluster summary badge on right side of the cluster band
         n_imp = int(imp_mask.sum())
+        n_sf = int(sym_fixed_mask.sum())
         n_reg = int(reg_mask.sum())
         n_tie = int(tie_mask.sum())
+        if highlight_sym_fixed_regressions:
+            counts_line = f"▲{n_imp} better  ◆{n_sf} sym→F  ▼{n_reg} worse  ={n_tie}"
+        else:
+            counts_line = f"▲{n_imp} better  ▼{n_reg} worse  ={n_tie}"
         ax.text(
             0.985,
             (y_start + y_end) / 2.0,
-            f"μ: {c_mean:.1f}{unit} → {a_mean:.1f}{unit}\n"
-            f"▲{n_imp} better  ▼{n_reg} worse  ={n_tie}",
+            f"μ: {c_mean:.1f}{unit} → {a_mean:.1f}{unit}\n{counts_line}",
             transform=ax.get_yaxis_transform(),
             ha="right",
             va="center",
-            fontsize=7.9,
+            fontsize=7.8,
             color="#1E293B",
             bbox={
                 "boxstyle": "round,pad=0.28",
@@ -420,7 +434,7 @@ def _draw_directional_dumbbell_panel(
                 "alpha": 0.92,
                 "linewidth": 0.8,
             },
-            zorder=8,
+            zorder=9,
         )
 
         y_cursor = y_end + gap + 1.0
@@ -576,7 +590,7 @@ def build_mug_rse40_figure(
     *,
     object_name: str = "mug",
 ) -> Path:
-    """Create the combined 4-panel mug rse=40 figure and save to ``output_path``.
+    """Create the combined 3-panel mug rse=40 figure and save to ``output_path``.
 
     Returns:
         Path to saved PNG figure.
@@ -584,20 +598,17 @@ def build_mug_rse40_figure(
     n_benchmarks = df["benchmark"].nunique()
     n_eps = len(df)
 
-    fig = plt.figure(figsize=(20.5, 11.4), dpi=200)
+    fig = plt.figure(figsize=(20.0, 10.8), dpi=200)
     gs = fig.add_gridspec(
-        2,
+        1,
         3,
-        width_ratios=[1.35, 1.35, 1.05],
-        height_ratios=[1.0, 1.0],
+        width_ratios=[1.35, 1.38, 1.05],
         wspace=0.18,
-        hspace=0.34,
     )
 
-    ax_rot = fig.add_subplot(gs[:, 0])
-    ax_steps = fig.add_subplot(gs[:, 1])
+    ax_rot = fig.add_subplot(gs[0, 0])
+    ax_steps = fig.add_subplot(gs[0, 1])
     ax_fp = fig.add_subplot(gs[0, 2])
-    ax_acc = fig.add_subplot(gs[1, 2])
 
     _draw_directional_dumbbell_panel(
         ax_rot,
@@ -623,6 +634,7 @@ def build_mug_rse40_figure(
         unit="",
         tie_tol=1e-6,
         show_cluster_labels=False,
+        highlight_sym_fixed_regressions=True,
     )
 
     max_fp = max(
@@ -636,21 +648,10 @@ def build_mug_rse40_figure(
         aap_col="aap_sym",
         ylabel="False Symmetry Rate (%)  —  ↓ lower is better",
         title="C. False Symmetry Rate (FP)",
-        ylim=(0.0, max(45.0, max_fp + 18.0)),
+        ylim=(0.0, max(45.0, max_fp + 14.0)),
         lower_is_better=True,
     )
-    ax_fp.legend(loc="upper right", frameon=True, facecolor="white", fontsize=8.0)
-
-    _draw_grouped_bar_panel(
-        ax_acc,
-        df,
-        ctrl_col="ctrl_correct",
-        aap_col="aap_correct",
-        ylabel="Classification Accuracy (%)  —  ↑ higher is better",
-        title="D. Classification Accuracy",
-        ylim=(0.0, 122.0),
-        lower_is_better=False,
-    )
+    ax_fp.legend(loc="upper right", frameon=True, facecolor="white", fontsize=8.5)
 
     # Shared bottom legend for directional dumbbell panels
     legend_handles = [
@@ -667,36 +668,35 @@ def build_mug_rse40_figure(
         mlines.Line2D(
             [],
             [],
-            color="none",
+            color=COLOR_IMPROVE,
             marker="D",
             markerfacecolor=COLOR_IMPROVE,
             markeredgecolor="white",
-            markersize=7.0,
-            label="AAP — Improved (Blue line)",
-        ),
-        mlines.Line2D(
-            [],
-            [],
-            color="none",
-            marker="D",
-            markerfacecolor=COLOR_REGRESS,
-            markeredgecolor="white",
-            markersize=7.0,
-            label="AAP — Regressed (Pink line)",
-        ),
-        mlines.Line2D(
-            [],
-            [],
-            color=COLOR_IMPROVE,
+            markersize=6.8,
             linewidth=2.0,
-            label="AAP Improvement (AAP < Control)",
+            label="AAP Improves (Blue)",
+        ),
+        mlines.Line2D(
+            [],
+            [],
+            color=COLOR_SYM_FIXED,
+            marker="D",
+            markerfacecolor=COLOR_SYM_FIXED,
+            markeredgecolor="white",
+            markersize=6.8,
+            linewidth=2.0,
+            label="AAP Steps ↑, False Sym Fixed (Purple)",
         ),
         mlines.Line2D(
             [],
             [],
             color=COLOR_REGRESS,
+            marker="D",
+            markerfacecolor=COLOR_REGRESS,
+            markeredgecolor="white",
+            markersize=6.8,
             linewidth=2.0,
-            label="AAP Regression (AAP > Control)",
+            label="AAP Regresses (Pink)",
         ),
         mlines.Line2D(
             [],
@@ -739,12 +739,12 @@ def build_mug_rse40_figure(
         f"{object_name.capitalize()} Evaluation Under required_symmetry_evidence = 40 "
         f"({n_eps} Paired Episodes Across {n_benchmarks} Core YCB Benchmarks)\n"
         "Control (●) vs. Absent Attended Percepts / AAP (◆)  —  "
-        "Blue = AAP Improves, Pink = AAP Regresses",
-        fontsize=13.5,
+        "Blue = AAP Improves, Purple = Steps ↑ & False Sym Fixed, Pink = AAP Regresses",
+        fontsize=13.2,
         fontweight="bold",
         y=0.978,
     )
-    fig.subplots_adjust(top=0.895, bottom=0.105, left=0.095, right=0.98)
+    fig.subplots_adjust(top=0.89, bottom=0.11, left=0.095, right=0.98)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=200)
     plt.close(fig)
