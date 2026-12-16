@@ -1,0 +1,93 @@
+# Ground-truth rotational symmetry labels (SO(3)) for all 77 YCB objects.
+#
+# Definition:
+#   true  - The object has at least one non-trivial proper 3D rotational
+#           symmetry (R in SO(3), R != I) that leaves both its 3D geometry AND
+#           its surface color/texture appearance indistinguishable (e.g., C2,
+#           C4, C_inf axial, or spherical symmetry).
+#   false - The object has a unique rigid 3D orientation once surface texture
+#           and color are taken into account (including objects with only
+#           mirror/reflection symmetry, such as mugs or spoons, and
+#           geometrically symmetric objects whose labels, logos, pips, or
+#           multicolor faces break rotational symmetry, such as tomato_soup_can,
+#           dice, or rubiks_cube).
+#
+# Labels were verified by inspecting 6-view renders of the YCB textured meshes.
+
+a_colored_wood_blocks: false  # jar/container of multicolored blocks with printed label
+a_cups: true  # uniform orange circular stacking cup (axial symmetry; tiny bottom relief)
+a_lego_duplo: true  # uniform green symmetric arch brick with 2x4 studs (C2 180 deg)
+a_marbles: false  # irregular clump of multicolored marbles
+a_toy_airplane: false  # assembled biplane (mirror symmetry only, no SO(3) rotation)
+adjustable_wrench: false  # asymmetric jaw and adjustment screw
+apple: true  # uniform red apple with axial rotational symmetry around stem axis
+b_colored_wood_blocks: true  # uniform solid dark-blue wooden cube (octahedral symmetry)
+b_cups: true  # uniform blue circular stacking cup (axial symmetry; tiny bottom relief)
+b_lego_duplo: true  # uniform purple 2x2 tall brick (C4 90 deg rotational symmetry)
+b_marbles: false  # red glass marble with asymmetric yellow swirl on one side
+b_toy_airplane: false  # curved asymmetric red airplane component
+banana: false  # curved fruit with distinct stem/tip (no SO(3) rotational symmetry)
+baseball: false  # printed branding/logos on panels break stitch symmetry
+bleach_cleanser: false  # asymmetric bottle silhouette and printed front/back labels
+bowl: true  # uniform red circular bowl (continuous axial symmetry)
+c_cups: true  # uniform green circular stacking cup (axial symmetry; tiny bottom relief)
+c_lego_duplo: true  # uniform pink 2x4 brick (C2 180 deg rotational symmetry)
+c_toy_airplane: true  # uniform blue bolt with hex head & square socket (C2 180 deg)
+chain: false  # yellow chain laid out in an irregular asymmetric coil
+cracker_box: false  # rectangular box with distinct printed graphics on every face
+d_cups: true  # uniform yellow circular stacking cup (axial symmetry; tiny bottom relief)
+d_lego_duplo: false  # sloped yellow piece with printed side graphics
+d_toy_airplane: true  # uniform blue Phillips-bit bolt with square socket (C4 90 deg)
+dice: false  # cube with unique pip counts (1-6) on every face (texture breaks symmetry)
+e_cups: true  # uniform red circular stacking cup (axial symmetry; tiny bottom relief)
+e_lego_duplo: true  # uniform light-blue arch/bridge brick (C2 180 deg symmetry)
+e_toy_airplane: true  # uniform blue flat-blade bolt with square socket (C2 180 deg)
+extra_large_clamp: false  # spring clamp (mirror symmetry only, no SO(3) rotation)
+f_cups: true  # uniform purple circular stacking cup (axial symmetry; tiny bottom relief)
+f_lego_duplo: false  # yellow 2x2 brick with orange patterned print on one face only
+flat_screwdriver: false  # printed handle logo/branding breaks C2 rotational symmetry
+foam_brick: true  # uniform dark-red brick with 3 centered holes on top (C2 180 deg)
+fork: false  # curved utensil with tines/handle (mirror symmetry only)
+g_cups: true  # uniform orange circular stacking cup (axial symmetry; tiny bottom relief)
+g_lego_duplo: false  # yellow wheeled toy cart with tethered red cone
+gelatin_box: false  # rectangular box with distinct printed graphics on every face
+golf_ball: true  # uniform white dimpled sphere (spherical symmetry)
+h_cups: true  # uniform blue circular stacking cup (axial symmetry; tiny bottom relief)
+hammer: false  # claw hammer with claw vs flat striking face (mirror symmetry only)
+i_cups: true  # uniform green circular stacking cup (axial/C2 symmetry; twin base holes)
+j_cups: true  # uniform yellow circular stacking cup (axial symmetry; tiny bottom relief)
+knife: false  # curved blade and handle (asymmetric)
+large_clamp: false  # spring clamp (mirror symmetry only, no SO(3) rotation)
+large_marker: false  # cylindrical barrel with printed text label
+lemon: true  # uniform yellow prolate fruit (approximate axial symmetry around long axis)
+master_chef_can: false  # cylinder with printed label breaking rotational symmetry
+medium_clamp: false  # spring clamp (mirror symmetry only, no SO(3) rotation)
+mini_soccer_ball: false  # printed brand text and asymmetric purple/white panel graphics
+mug: false  # cylindrical mug with single handle on one side
+mustard_bottle: false  # asymmetric squeeze bottle with printed front/back labels
+nine_hole_peg_test: false  # wooden pegboard with protruding tab on one corner only
+orange: true  # uniform orange sphere/oblate fruit (spherical/axial symmetry)
+padlock: false  # lock body with asymmetric shackle, keyhole, and label
+peach: false  # asymmetric red/yellow coloration and vertical crease on one side
+pear: false  # asymmetrically curved/bent neck
+phillips_screwdriver: false  # printed handle branding on one side breaks symmetry
+pitcher_base: false  # pitcher with handle on one side and pouring spout on the other
+plate: true  # uniform red circular plate (continuous axial symmetry)
+plum: false  # dark purple fruit with vertical cleft/crease on one side
+potted_meat_can: false  # rectangular can with printed label on all sides
+power_drill: false  # pistol-grip cordless drill (asymmetric)
+pudding_box: false  # rectangular box with distinct printed graphics on every face
+racquetball: true  # uniform solid blue sphere (continuous SO(3) symmetry)
+rubiks_cube: false  # cube with 6 distinct face colors uniquely defining orientation
+scissors: false  # asymmetric finger loops and angled blades
+skillet_lid: true  # circular lid with centered symmetric loop handle (C2 180 deg)
+softball: false  # yellow ball with printed text ("Lightning", "DUDLEY") on sides
+spatula: false  # bent blade and handle (asymmetric)
+sponge: true  # uniform yellow rectangular foam sponge (C2/D2 180 deg symmetry)
+spoon: false  # curved bowl and handle (mirror symmetry only, no SO(3) rotation)
+strawberry: false  # irregular tapered berry with asymmetric green calyx
+sugar_box: false  # rectangular box with distinct printed graphics on every face
+tennis_ball: false  # yellow ball with dark printed logo on one side breaking seam symmetry
+tomato_soup_can: false  # cylinder with printed label breaking rotational symmetry
+tuna_fish_can: false  # short cylinder with printed label breaking rotational symmetry
+wood_block: true  # unpainted rectangular wood prism (D4/D2 geometry; subtle wood grain)
