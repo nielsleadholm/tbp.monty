@@ -14,8 +14,8 @@ force-removing the ``i`` hypotheses that predicted a dot while clamping dotless-
 hypotheses unchanged.
 
 Usage:
-    python tools/absent_attended_percept_demo/plot_i_vs_dotless_i.py \
-        --output-dir tools/absent_attended_percept_demo/output
+    python tools/AAP_scripts/plot_i_vs_dotless_i.py \
+        --output-dir ../results/AAP_analysis/script_outputs
 """
 
 from __future__ import annotations
@@ -445,7 +445,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/absent_attended_percept_demo/output"),
+        default=Path("../results/AAP_analysis/script_outputs"),
         help="Directory to write generated figures.",
     )
     args = parser.parse_args()

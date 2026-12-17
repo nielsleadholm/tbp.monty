@@ -27,8 +27,8 @@ location (xyz) perturbation distribution used by ``OffspringHypothesisSampler``:
          MLH origin ``(0°, 0 mm)``.
 
 Usage:
-    python tools/absent_attended_percept_demo/plot_offspring_distribution.py \
-        --output-dir tools/absent_attended_percept_demo/output
+    python tools/AAP_scripts/plot_offspring_distribution.py \
+        --output-dir ../results/AAP_analysis/script_outputs
 """
 
 from __future__ import annotations
@@ -131,7 +131,7 @@ def plot_offspring_distribution(
     loc_sigma_inner: float = 0.0005,
     dip_weight: float = 1.0,
     seed: int = 42,
-    output_dir: Path = Path("tools/absent_attended_percept_demo/output"),
+    output_dir: Path = Path("../results/AAP_analysis/script_outputs"),
 ) -> Path:
     """Render and save the parameterized offspring sampling distribution figure.
 
@@ -573,7 +573,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/absent_attended_percept_demo/output"),
+        default=Path("../results/AAP_analysis/script_outputs"),
     )
     return parser.parse_args()
 

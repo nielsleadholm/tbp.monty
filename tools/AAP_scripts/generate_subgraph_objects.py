@@ -25,10 +25,10 @@ rotational and vertical symmetry while remaining strictly identical across the
 shared geometry of each subgraph pair.
 
 Usage:
-    python tools/absent_attended_percept_demo/generate_subgraph_objects.py
-    python tools/absent_attended_percept_demo/generate_subgraph_objects.py \
+    python tools/AAP_scripts/generate_subgraph_objects.py
+    python tools/AAP_scripts/generate_subgraph_objects.py \
         --output-dir ~/tbp/data/subgraph_objects \
-        --preview-path tools/absent_attended_percept_demo/output/subgraph_objects_preview.png
+        --preview-path ../results/AAP_analysis/script_outputs/subgraph_objects_preview.png
 """
 
 from __future__ import annotations
@@ -697,7 +697,7 @@ def main() -> None:
     parser.add_argument(
         "--preview-path",
         type=Path,
-        default=Path("tools/absent_attended_percept_demo/output/subgraph_objects_preview.png"),
+        default=Path("../results/AAP_analysis/script_outputs/subgraph_objects_preview.png"),
         help="Optional path to save a MuJoCo rendered preview grid.",
     )
     parser.add_argument(

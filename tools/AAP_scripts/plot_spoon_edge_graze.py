@@ -17,8 +17,8 @@ MLH and the exact 0.0° ground-truth pose hypothesis (because both lie within
 
 Usage:
     MONTY_DATA=~/tbp/data MONTY_MODELS=~/tbp/results/monty/pretrained_models \
-        python tools/absent_attended_percept_demo/plot_spoon_edge_graze.py \
-        --output-dir tools/absent_attended_percept_demo/output
+        python tools/AAP_scripts/plot_spoon_edge_graze.py \
+        --output-dir ../results/AAP_analysis/script_outputs
 """
 
 from __future__ import annotations
@@ -526,7 +526,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/absent_attended_percept_demo/output"),
+        default=Path("../results/AAP_analysis/script_outputs"),
         help="Directory to write generated figures.",
     )
     args = parser.parse_args()

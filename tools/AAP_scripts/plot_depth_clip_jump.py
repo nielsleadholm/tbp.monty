@@ -23,8 +23,8 @@ under both Baseline (``NoopAttentionSystem``) and Null Observations, rendering:
 
 Usage:
     MONTY_DATA=~/tbp/data MONTY_MODELS=~/tbp/results/monty/pretrained_models \
-        python tools/absent_attended_percept_demo/plot_depth_clip_jump.py \
-        --output-dir tools/absent_attended_percept_demo/output
+        python tools/AAP_scripts/plot_depth_clip_jump.py \
+        --output-dir ../results/AAP_analysis/script_outputs
 """
 
 from __future__ import annotations
@@ -621,7 +621,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/absent_attended_percept_demo/output"),
+        default=Path("../results/AAP_analysis/script_outputs"),
         help="Directory to write generated figures.",
     )
     args = parser.parse_args()

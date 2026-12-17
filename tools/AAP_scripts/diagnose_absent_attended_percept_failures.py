@@ -442,8 +442,13 @@ def run_traced_episode(
 
 
 def main() -> None:
-    out_root = Path(
-        "/Users/nleadholm/tbp/tbp.monty/tools/absent_attended_percept_demo/output/v11_failure_analysis/traces"
+    out_root = (
+        Path(__file__).resolve().parents[3]
+        / "results"
+        / "AAP_analysis"
+        / "script_outputs"
+        / "v11_failure_analysis"
+        / "traces"
     )
     out_root.mkdir(parents=True, exist_ok=True)
 

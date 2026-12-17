@@ -25,8 +25,8 @@ the null step, and evidence / hypothesis-count trajectories comparing baseline
 vs. null observations.
 
 Usage:
-    python tools/absent_attended_percept_demo/plot_cup_vs_mug_3d.py \
-        --output-dir tools/absent_attended_percept_demo/output
+    python tools/AAP_scripts/plot_cup_vs_mug_3d.py \
+        --output-dir ../results/AAP_analysis/script_outputs
 """
 
 from __future__ import annotations
@@ -1408,7 +1408,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/absent_attended_percept_demo/output"),
+        default=Path("../results/AAP_analysis/script_outputs"),
         help="Directory for generated meshes and figures.",
     )
     args = parser.parse_args()

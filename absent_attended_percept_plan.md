@@ -591,7 +591,7 @@ Built on `BaseGraphTest`-style fake `Message` objects (no simulator):
   anywhere; an absent attended percept on the stem → the aligned hypotheses of *both* objects are
   removed.
 - Continue with stem observations afterwards and assert `ı` keeps accumulating evidence and converges.
-- Visualisation (`tools/absent_attended_percept_demo/plot_i_vs_dotless_i.py`, run manually, not in CI):
+- Visualisation (`tools/AAP_scripts/plot_i_vs_dotless_i.py`, run manually, not in CI):
   3-D scatter of both models, the hypothesis locations before/after the absent-attended-percept step
   (removed ones highlighted), the attended voxel, and evidence/hypothesis-count-over-steps curves
   for the two objects. Figures saved to an output dir for inclusion in the eventual docs/PR.
@@ -643,7 +643,7 @@ Built on `BaseGraphTest`-style fake `Message` objects (no simulator):
 4. **Punishment**: hypotheses that predict a surface at the attended location are force-removed on
    the absent-attended-percept step, regardless of evidence slope or age.
 5. **Voting**: an LM does not vote on a step where it processed an `AbsentAttendedPercept`.
-6. **Visualisation**: manual script under `tools/absent_attended_percept_demo/`, reusing the unit-test
+6. **Visualisation**: manual script under `tools/AAP_scripts/`, reusing the unit-test
    synthetic objects.
 7. **Updater coverage**: `BurstSamplingHypothesesUpdater` only; `DefaultHypothesesUpdater` degrades
    to a warned no-op (displace only).

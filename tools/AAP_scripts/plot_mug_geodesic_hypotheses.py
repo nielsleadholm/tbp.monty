@@ -32,7 +32,7 @@ The JSON cache logs both:
 Usage::
 
     .venv/bin/python \
-        tools/absent_attended_percept_demo/plot_mug_geodesic_hypotheses.py
+        tools/AAP_scripts/plot_mug_geodesic_hypotheses.py
 """
 
 from __future__ import annotations
@@ -72,7 +72,11 @@ from tbp.monty.hydra import instantiate_experiment  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONF_DIR = str((REPO_ROOT / "src" / "tbp" / "monty" / "conf").resolve())
 DEFAULT_OUTPUT_DIR = (
-    Path(__file__).resolve().parent / "output" / "mug_geodesic_hypotheses"
+    REPO_ROOT.parent
+    / "results"
+    / "AAP_analysis"
+    / "script_outputs"
+    / "mug_geodesic_hypotheses"
 )
 DEFAULT_RSE = 40
 

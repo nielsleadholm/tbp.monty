@@ -32,15 +32,15 @@ hides.
 Two input modes are supported:
   1. **Run an experiment directly** (with optional control comparison)::
 
-       .venv/bin/python tools/absent_attended_percept_demo/evaluate_symmetry_chamfer.py \
+       .venv/bin/python tools/AAP_scripts/evaluate_symmetry_chamfer.py \
            --experiment base_config_10distinctobj_surf_agent \
            --compare-control --num-workers 8 \
-           --output-csv tools/absent_attended_percept_demo/output/symmetry_chamfer_b10s.csv
+           --output-csv ../results/AAP_analysis/script_outputs/symmetry_chamfer_b10s.csv
 
   2. **Evaluate saved detailed logs** (``detailed_run_stats.json`` or a
      ``detailed_run_stats/`` directory) paired with a ``model.pt``::
 
-       .venv/bin/python tools/absent_attended_percept_demo/evaluate_symmetry_chamfer.py \
+       .venv/bin/python tools/AAP_scripts/evaluate_symmetry_chamfer.py \
            --detailed-logs /path/to/detailed_run_stats.json \
            --model-path /path/to/pretrained/model.pt
 """

@@ -21,7 +21,7 @@ Uses the official TBP Scientific Notation color palette:
   - Pink   (#f737bd): Control (no null observations) accuracy bars
 
 Usage:
-    python tools/absent_attended_percept_demo/plot_vertical_bar_vs_i_results.py
+    python tools/AAP_scripts/plot_vertical_bar_vs_i_results.py
 """
 
 from __future__ import annotations
@@ -438,7 +438,7 @@ def main() -> None:
         "--output-path",
         type=Path,
         default=Path(
-            "tools/absent_attended_percept_demo/output/vertical_bar_vs_i_results.png"
+            "../results/AAP_analysis/script_outputs/vertical_bar_vs_i_results.png"
         ),
         help="Destination path for the composite PNG figure.",
     )

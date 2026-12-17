@@ -37,9 +37,9 @@ Generates four figures plus CSV summary tables in ``--output-dir``:
     condition clearly marked N/A).
 
 Usage:
-    .venv/bin/python tools/absent_attended_percept_demo/analyze_benchmark_results.py \
-        --results-dir /Users/nleadholm/tbp/results/null_obs_analysis \
-        --output-dir tools/absent_attended_percept_demo/output/v16_analysis
+    .venv/bin/python tools/AAP_scripts/analyze_benchmark_results.py \
+        --results-dir ../results/AAP_analysis/aws_results \
+        --output-dir ../results/AAP_analysis/script_outputs/v16_analysis
 """
 
 from __future__ import annotations
@@ -1056,13 +1056,20 @@ def main() -> None:
     parser.add_argument(
         "--results-dir",
         type=Path,
-        default=Path("/Users/nleadholm/tbp/results/null_obs_analysis"),
+        default=Path(__file__).resolve().parents[3]
+        / "results"
+        / "AAP_analysis"
+        / "aws_results",
         help="Directory containing the benchmark CSV files.",
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/absent_attended_percept_demo/output/v16_analysis"),
+        default=Path(__file__).resolve().parents[3]
+        / "results"
+        / "AAP_analysis"
+        / "script_outputs"
+        / "v16_analysis",
         help="Directory where plots and summary CSVs will be saved.",
     )
     args = parser.parse_args()

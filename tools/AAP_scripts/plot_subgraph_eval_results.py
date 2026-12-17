@@ -21,7 +21,7 @@ Produces two figures:
      evidence diverges (paired against the identical-seed control episode).
 
 Usage:
-    python tools/absent_attended_percept_demo/plot_subgraph_eval_results.py
+    python tools/AAP_scripts/plot_subgraph_eval_results.py
 """
 
 from __future__ import annotations
@@ -428,7 +428,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("tools/absent_attended_percept_demo/output"),
+        default=Path("../results/AAP_analysis/script_outputs"),
         help="Directory where plots will be saved.",
     )
     args = parser.parse_args()

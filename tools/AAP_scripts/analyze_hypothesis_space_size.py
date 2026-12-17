@@ -28,7 +28,7 @@ counts for (a) the **MLH object** and (b) **all objects** combined, recording:
 Usage::
 
     .venv/bin/python \
-        tools/absent_attended_percept_demo/analyze_hypothesis_space_size.py \
+        tools/AAP_scripts/analyze_hypothesis_space_size.py \
         --workers 12
 """
 
@@ -72,7 +72,11 @@ from tbp.monty.hydra import instantiate_experiment  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONF_DIR = str((REPO_ROOT / "src" / "tbp" / "monty" / "conf").resolve())
 DEFAULT_OUTPUT_DIR = (
-    Path(__file__).resolve().parent / "output" / "hypothesis_space_size"
+    REPO_ROOT.parent
+    / "results"
+    / "AAP_analysis"
+    / "script_outputs"
+    / "hypothesis_space_size"
 )
 
 # All 15 core single-LM YCB benchmarks (11 YCB-10 + 4 YCB-77)

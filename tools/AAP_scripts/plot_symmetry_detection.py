@@ -28,10 +28,10 @@ Generates three figures and three CSV summary tables in ``--output-dir``:
   - ``per_object_symmetry_summary.csv``
 
 Usage:
-    .venv/bin/python tools/absent_attended_percept_demo/plot_symmetry_detection.py \
+    .venv/bin/python tools/AAP_scripts/plot_symmetry_detection.py \
         --results-dir ~/tbp/results/monty/projects/monty_runs/aao_symmetry_benchmarks \
-        --symmetry-file tools/absent_attended_percept_demo/ycb_object_symmetry.yaml \
-        --output-dir tools/absent_attended_percept_demo/output/symmetry_analysis
+        --symmetry-file tools/AAP_scripts/ycb_object_symmetry.yaml \
+        --output-dir ../results/AAP_analysis/script_outputs/symmetry_detection_analysis
 """
 
 from __future__ import annotations
@@ -58,7 +58,11 @@ DEFAULT_RESULTS_DIR = Path(
     "/Users/nleadholm/tbp/results/monty/projects/monty_runs/aao_symmetry_benchmarks"
 )
 DEFAULT_OUTPUT_DIR = (
-    Path(__file__).resolve().parent / "output" / "symmetry_detection_analysis"
+    Path(__file__).resolve().parents[3]
+    / "results"
+    / "AAP_analysis"
+    / "script_outputs"
+    / "symmetry_detection_analysis"
 )
 
 SUITE_ORDER = ["YCB-10 Distinct", "YCB-10 Similar", "YCB-77", "Other"]

@@ -32,8 +32,8 @@ under ``<output-dir>/logged_episodes/`` (cached for fast re-plotting unless
 
 Usage:
     .venv/bin/python \
-        tools/absent_attended_percept_demo/plot_mug_rotation_space_over_time.py \
-        --output-dir tools/absent_attended_percept_demo/output/mug_rotation_space
+        tools/AAP_scripts/plot_mug_rotation_space_over_time.py \
+        --output-dir ../results/AAP_analysis/script_outputs/mug_rotation_space
 """
 
 from __future__ import annotations
@@ -70,7 +70,13 @@ from tbp.monty.geometry import Rotation  # noqa: E402
 from tbp.monty.hydra import instantiate_experiment  # noqa: E402
 
 CONF_DIR = str(Path(__file__).resolve().parents[2] / "src/tbp/monty/conf")
-DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "output" / "mug_rotation_space"
+DEFAULT_OUTPUT_DIR = (
+    Path(__file__).resolve().parents[3]
+    / "results"
+    / "AAP_analysis"
+    / "script_outputs"
+    / "mug_rotation_space"
+)
 DEFAULT_RSE = 40
 
 # 8 strong mug candidates (rse=40): both Control & AAP converge with sym=False

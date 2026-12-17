@@ -19,8 +19,8 @@ are 100% identical between each subgraph/superset pair, eliminating training
 coverage and self-occlusion artifacts in control experiments.
 
 Usage:
-    python tools/absent_attended_percept_demo/prune_subgraph_models.py --all
-    python tools/absent_attended_percept_demo/prune_subgraph_models.py \
+    python tools/AAP_scripts/prune_subgraph_models.py --all
+    python tools/AAP_scripts/prune_subgraph_models.py \
         --model-path /path/to/pretrained/model.pt
 """
 

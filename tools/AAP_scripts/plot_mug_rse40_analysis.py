@@ -25,9 +25,9 @@ segments:
     fixing a false symmetry declaration)
 
 Usage:
-    .venv/bin/python tools/absent_attended_percept_demo/plot_mug_rse40_analysis.py \
+    .venv/bin/python tools/AAP_scripts/plot_mug_rse40_analysis.py \
         --results-dir ~/tbp/results/monty/projects/monty_runs/aao_symmetry_rse40_mug \
-        --output-dir tools/absent_attended_percept_demo/output/mug_rse40_analysis
+        --output-dir ../results/AAP_analysis/script_outputs/mug_rse40_analysis
 """
 
 from __future__ import annotations
@@ -47,7 +47,13 @@ import pandas as pd
 DEFAULT_RESULTS_DIR = Path(
     "/Users/nleadholm/tbp/results/monty/projects/monty_runs/aao_symmetry_rse40_mug"
 )
-DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "output" / "mug_rse40_analysis"
+DEFAULT_OUTPUT_DIR = (
+    Path(__file__).resolve().parents[3]
+    / "results"
+    / "AAP_analysis"
+    / "script_outputs"
+    / "mug_rse40_analysis"
+)
 
 CLUSTER_ORDER = ["Baseline", "Noise", "Raw Noise"]
 CLUSTER_SUBTITLES = {

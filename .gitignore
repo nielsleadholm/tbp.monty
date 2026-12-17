@@ -146,6 +146,3 @@ outputs/
 
 # MuJoCo
 MUJOCO_LOG.TXT
-
-# Local absent-attended-percept analysis & plotting outputs
-tools/absent_attended_percept_demo/output/
