@@ -134,7 +134,10 @@ class EvidenceGraphLM(GraphLM):
         max_match_distance: Maximum distance of a tested and stored location to
             be matched.
         tolerances: How much can each observed feature deviate from the stored
-            features to still be considered a match.
+            features to still be considered a match. The "pose_vectors" tolerances
+            (in degrees, 30 by default) are not used for evidence, but the first
+            is the largest angle between similar surface normals for the
+            EvidenceGoalGenerator.
         feature_weights: How much should each feature be weighted when calculating
             the evidence update for hypotheses. Weights are stored in a dictionary with
             keys corresponding to features (same as keys in tolerances)
@@ -360,6 +363,18 @@ class EvidenceGraphLM(GraphLM):
     def reset_stm(self) -> None:
         super().reset_stm()
         self._init_EvidenceGraphLM()
+
+    def set_prior_evidence(self, prior_evidence: dict[str, float]) -> None:
+        """Bias the hypotheses of objects at the start of the episode.
+
+        Must be called after `reset_stm`, which clears it.
+
+        Args:
+            prior_evidence: For each graph ID, the evidence added to every
+                hypothesis of the object when its hypothesis space is first
+                initialized in the episode.
+        """
+        self.hypotheses_updater.set_prior_evidence(prior_evidence)
 
     def matching_step(
         self,

@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from typing import Any
 from unittest import TestCase
-from unittest.mock import ANY, MagicMock, patch, sentinel
+from unittest.mock import ANY, MagicMock, Mock, patch, sentinel
 
 import numpy as np
 from hypothesis import given
 
+from tbp.monty.frameworks.models.evidence_matching.hypotheses import Hypotheses
 from tbp.monty.frameworks.models.evidence_matching.hypotheses_updater import (
     DefaultHypothesesUpdater,
 )
@@ -165,3 +166,60 @@ class DefaultHypothesesUpdaterGetAllInformedPosesTest(TestCase):
                 input_channel=MagicMock(),
             )
         self.assertIn("Unsupported pose_vector type:", str(error.exception))
+
+
+NUM_HYPOTHESES = 3
+
+
+class DefaultHypothesesUpdaterPriorEvidenceTest(TestCase):
+    def setUp(self) -> None:
+        graph_memory = Mock()
+        graph_memory.get_input_channels_in_graph = Mock(return_value=["patch"])
+        self.updater = DefaultHypothesesUpdater(
+            feature_weights={},
+            graph_memory=graph_memory,
+            max_match_distance=0,
+            tolerances={},
+        )
+        self.updater._get_initial_hypothesis_space = Mock(
+            return_value=Hypotheses(
+                evidence=np.zeros(NUM_HYPOTHESES),
+                locations=np.zeros((NUM_HYPOTHESES, 3)),
+                poses=np.zeros((NUM_HYPOTHESES, 3, 3)),
+                possible=np.zeros(NUM_HYPOTHESES, dtype=np.bool_),
+            )
+        )
+
+    def initialize(self, graph_id) -> Hypotheses:
+        hypotheses, _ = self.updater.update_evidence(
+            hypotheses=Hypotheses.empty(),
+            features={"patch": {}},
+            graph_id=graph_id,
+            evidence_update_threshold=0,
+        )
+        return hypotheses
+
+    def test_prior_evidence_is_added_once_to_the_first_hypotheses_of_its_graph(
+        self,
+    ) -> None:
+        self.updater.set_prior_evidence({"object1": 5.0})
+
+        np.testing.assert_array_equal(
+            self.initialize("object1").evidence, np.full(NUM_HYPOTHESES, 5.0)
+        )
+        np.testing.assert_array_equal(
+            self.initialize("object2").evidence, np.zeros(NUM_HYPOTHESES)
+        )
+        np.testing.assert_array_equal(
+            self.initialize("object1").evidence,
+            np.zeros(NUM_HYPOTHESES),
+            "The prior is only added the first time the graph is initialized.",
+        )
+
+    def test_reset_clears_prior_evidence(self) -> None:
+        self.updater.set_prior_evidence({"object1": 5.0})
+        self.updater.reset()
+
+        np.testing.assert_array_equal(
+            self.initialize("object1").evidence, np.zeros(NUM_HYPOTHESES)
+        )

@@ -53,6 +53,11 @@ analysis = [
     'ipython',
     'seaborn',
 ]
+gui = [
+    # Browser-based explorer of salience propagation (analysis/gui/propagation_app.py)
+    'dash',
+    'plotly',
+]
 build = [
     'build'
 ]
@@ -109,6 +114,7 @@ exclude = ['venv', '\.venv', '\.direnv', '\.git', 'setup\.py']
 experimental_namespace_package = true # recognize tbp.monty as a namespace package
 ignore = ['DEP002']
 known_first_party = [
+    'analysis',
     'quaternion',
     'tests',
     'tools'

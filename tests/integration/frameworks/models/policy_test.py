@@ -244,9 +244,7 @@ class AdvancedPolicyTest(unittest.TestCase):
             graph_lm: Created evidence graph LM instance
         """
         gsg_args = dict(
-            elapsed_steps_factor=10,
-            min_post_goal_success_steps=5,
-            x_percent_scale_factor=0.75,
+            elapsed_steps_trigger=10,
         )
 
         return EvidenceGraphLM(

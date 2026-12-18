@@ -57,6 +57,17 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
     def reset(self) -> None:
         """Resets updater at the beginning of an episode."""
 
+    def set_prior_evidence(self, prior_evidence: dict[str, float]) -> None:
+        """Set evidence to add to the first hypotheses of graphs this episode.
+
+        Must be called after `reset`, which clears it.
+
+        Args:
+            prior_evidence: For each graph ID, the evidence added to every
+                hypothesis of the graph's hypothesis space when it is first
+                initialized in the episode.
+        """
+
     def displace_hypotheses(
         self,
         hypotheses: Hypotheses,
@@ -201,6 +212,7 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
             feature_evidence_scorer=self._feature_evidence_scorer,
         )
         self._initialized_channels: dict[str, set[str]] = {}
+        self._pending_prior_evidence: dict[str, float] = {}
 
     def __enter__(self) -> Self:
         """Enter context manager, runs before updating the hypotheses.
@@ -215,6 +227,10 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
 
     def reset(self) -> None:
         self._initialized_channels = {}
+        self._pending_prior_evidence = {}
+
+    def set_prior_evidence(self, prior_evidence: dict[str, float]) -> None:
+        self._pending_prior_evidence = dict(prior_evidence)
 
     def displace_hypotheses(
         self,
@@ -279,7 +295,11 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
                 )
                 all_hyps.append(channel_hyps)
                 self._initialized_channels[graph_id].add(channel)
-            return Hypotheses.concatenate(all_hyps), {}
+            initial_hyps = Hypotheses.concatenate(all_hyps)
+            initial_hyps.evidence = initial_hyps.evidence + (
+                self._pending_prior_evidence.pop(graph_id, 0.0)
+            )
+            return initial_hyps, {}
 
         updated_hypotheses, displacer_telemetry = (
             self._hypotheses_displacer.compute_evidence(

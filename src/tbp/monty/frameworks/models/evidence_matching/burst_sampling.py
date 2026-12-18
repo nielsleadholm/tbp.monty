@@ -249,6 +249,23 @@ class BurstSamplingHypothesesUpdater:
 
         # Dictionary of slope trackers, one for each graph_id
         self.evidence_slope_trackers: dict[str, EvidenceSlopeTracker] = {}
+        self._pending_prior_evidence: dict[str, float] = {}
+
+    def set_prior_evidence(self, prior_evidence: dict[str, float]) -> None:
+        """Set evidence to add to the first hypotheses of graphs this episode.
+
+        The evidence is added to the hypotheses sampled for a graph whose
+        hypothesis space is empty, before the slope tracker records their
+        evidence, so it raises their evidence without inflating their slope. It
+        is added only once per episode: hypotheses sampled later, including after
+        all of the graph's hypotheses were deleted, do not receive it.
+
+        Args:
+            prior_evidence: For each graph ID, the evidence added to every
+                hypothesis of the graph's hypothesis space when it is first
+                initialized in the episode.
+        """
+        self._pending_prior_evidence = dict(prior_evidence)
 
     def __enter__(self) -> Self:
         """Enter context manager, runs before updating the hypotheses.
@@ -370,6 +387,10 @@ class BurstSamplingHypothesesUpdater:
             new_hypotheses_per_channel=new_hypotheses_per_channel,
             tracker=tracker,
         )
+        if hypotheses.count == 0 and new_hypotheses.count > 0:
+            new_hypotheses.evidence = new_hypotheses.evidence + (
+                self._pending_prior_evidence.pop(graph_id, 0.0)
+            )
 
         # The existing hypotheses were already displaced by the LM before sampling, so
         # we only need to compute the evidence here.

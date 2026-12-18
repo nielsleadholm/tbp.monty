@@ -10,17 +10,22 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import dijkstra
+from sklearn.neighbors import kneighbors_graph
 
 from tbp.monty.cmp import Goal, Message
 from tbp.monty.context import RuntimeContext
 from tbp.monty.frameworks.models.abstract_monty_classes import (
     GoalGenerator,
 )
+from tbp.monty.frameworks.models.model_salience import ModelSalience
 from tbp.monty.frameworks.utils.communication_utils import get_percept_from_channel
-from tbp.monty.geometry import SurfaceNormal
+from tbp.monty.geometry import OrientationMatrix, SurfaceNormal, SurfacePoseVectors
 
 if TYPE_CHECKING:
     from tbp.monty.frameworks.models.graph_matching import GraphLM
@@ -29,6 +34,7 @@ __all__ = [
     "EvidenceGoalGenerator",
     "GraphGoalGenerator",
     "ParentLMNotProvided",
+    "PropagationRecord",
 ]
 
 logger = logging.getLogger(__name__)
@@ -155,14 +161,18 @@ class GraphGoalGenerator(GoalGenerator):
         """Step the GSG.
 
         Check whether the GSG's output and driving Goals are achieved, and
-        generate a new output Goal if necessary.
+        generate a new output Goal if necessary. No Goal is output while the
+        parent LM is in a "match" terminal state, as it has nothing left to test;
+        Goals resume once it leaves that state.
         """
         output_goal_achieved = self._check_output_goal_achieved(observations)
 
         self._update_gsg_logging(output_goal_achieved)
 
-        if self._check_need_new_output_goal(ctx, output_goal_achieved):
-            self._set_output_goal(new_goal=self._generate_goal(observations))
+        if self.parent_lm.terminal_state == "match":
+            self._set_output_goal(new_goal=self._generate_none_goal())
+        elif self._check_need_new_output_goal(ctx, output_goal_achieved):
+            self._set_output_goal(new_goal=self._generate_goal(ctx, observations))
         elif self._check_keep_current_output_goal():
             pass
         else:
@@ -183,7 +193,7 @@ class GraphGoalGenerator(GoalGenerator):
         """
         return
 
-    def _generate_goal(self, _observations):
+    def _generate_goal(self, _ctx: RuntimeContext, _observations):
         """Generate a new Goal to send out to other LMs and/or motor actuators.
 
         Given the driving Goal, and information from the parent LM of the GSG
@@ -450,272 +460,1260 @@ class GraphGoalGenerator(GoalGenerator):
             )
 
 
+@dataclass(frozen=True)
+class PropagationRecord:
+    """One propagation of salience by an `EvidenceGoalGenerator`.
+
+    Either a propagation of sensed input, which reduces the salience of the nodes
+    it reaches, or a hypothetical one, from the target of a Goal as if its
+    location were sensed, which raises their salience to MAX_SALIENCE.
+
+    Attributes:
+        graph_id: The graph (the MLH object) the propagation went through.
+        input_channel: The input channel whose graph the propagation went through,
+            i.e. the channel the input was received on (or the Goal's target was
+            selected from).
+        object_id: The "object_id" feature value that was received (or that the
+            Goal's target stores), or None for a propagation through similar
+            sensory features.
+        node_order: The nodes whose salience was changed, in the order the
+            propagation reached them: by increasing number of hops from the seeds
+            (see `_get_propagation_order`).
+        seeds: The nodes the propagation began from.
+        hops: For each node of `node_order`, the number of hops from the nodes its
+            stage of the propagation began from (0 for the seeds, and for the
+            nodes a push-through began from).
+        stage: For each node of `node_order`, the stage of the propagation that
+            reached it: 0 for the propagation from the seeds, and n for the n-th
+            push-through.
+        predecessor: For each node of `node_order`, the node it was reached from,
+            or -1 for the nodes a stage began from.
+        sinks: The reached nodes that do not propagate (e.g. because too many of
+            their neighbors store other features or object IDs), where the
+            propagation came to a stop.
+        min_size: The number of nodes the propagation had to reach before
+            stopping, or 0 if it was never pushed through.
+        reduction: For each node of `node_order`, the salience reduction applied
+            to it (before clamping its salience at 0), see `_salience_reductions`;
+            0 for a hypothetical propagation.
+        hypothetical: Whether the propagation was from the target of a Goal,
+            raising the salience of the nodes it reached to MAX_SALIENCE.
+    """
+
+    graph_id: str
+    input_channel: str
+    object_id: int | None
+    node_order: np.ndarray
+    seeds: np.ndarray
+    hops: np.ndarray
+    stage: np.ndarray
+    predecessor: np.ndarray
+    sinks: np.ndarray
+    min_size: float
+    reduction: np.ndarray
+    hypothetical: bool = False
+
+
 class EvidenceGoalGenerator(GraphGoalGenerator):
     """Generator of Goals for an evidence-based graph LM.
 
     GSG specifically set up for generating Goals for an evidence-based graph LM,
-    which can therefore leverage the hypothesis-testing action policy. This policy uses
-    hypotheses about the most likely objects, as well as knowledge of their structure
-    from long-term memory, to propose test-points that should efficiently disambiguate
-    the ID or pose of the object the agent is currently observing.
+    which can therefore leverage the compositional inference policy. This policy
+    uses the most likely object hypothesis (MLH), as well as knowledge of its
+    structure from recent memory, to propose test-points that visit the
+    unexplained parts of the object the agent is currently observing.
 
-    TODO M separate out the hypothesis-testing policy (which is one example of a
-    model-based policy), from the GSG, which is the system that is capable of leveraging
-    a variety of model-based policies.
+    Goals are directed at the parts of the model of the most likely object
+    hypothesis (MLH) that the LM's input has not yet explained. Every node of
+    every channel's graph of the MLH has a salience in [0, 1]: how worthwhile it
+    is to test, at rest 0.5 (`RESTING_SALIENCE`: no more or less worthwhile than
+    any other node), up to 1 (about to be tested by a Goal), and down to 0
+    (fully explained, cannot be tested). The location to test is sampled from the
+    nodes of all of the channels together, with probability proportional to
+    salience, so that initially (salience uniformly at rest) a channel with more
+    nodes (e.g. the sensory channel) is more likely to be sampled than one with
+    fewer (e.g. a channel of object IDs from a lower-level LM, i.e. a
+    compositional model). On a graph with object-ID channels, the sampling can
+    be biased towards them by `object_id_channel_bias`, which scales down the
+    weight of the nodes of the sensory channels, up to excluding them entirely.
+
+    Input that the MLH predicts at its current location "explains" part of the
+    model, whose salience is reduced by `salience_reduction` (falling off along
+    the propagation by `salience_reduction_falloff`), by propagating through the
+    graph of the channel the input was received on, starting from the nodes
+    nearest the MLH location, through neighboring nodes with similar features.
+
+    When a Goal is generated, the part of the model its target belongs to is
+    highlighted: a hypothetical propagation, as if the target's location were
+    sensed (with the features the target stores), goes through the graph of the
+    channel the target was selected from, raising the salience of the nodes it
+    reaches to 1 rather than reducing it. If the Goal is achieved, the input
+    sensed there then reduces that salience on each step the part is explained
+    (e.g. from 1 to 0.8, 0.6, ...), so that the sensor dwells on the part until
+    its salience falls below that of the rest of the object, and the next Goal
+    is likely to be elsewhere. Only the target's channel is highlighted, so e.g.
+    a target on a logo highlights the logo, not the rest of the object it is
+    on.
+
+    Object IDs and sensory features are propagated alike, differing only in the
+    features compared:
+    - On a channel receiving object IDs from a lower-level LM, the object ID,
+      which is similar only if it is the same, so the propagation goes through
+      the nodes storing the received ID.
+    - On a channel receiving sensory input, the hue and surface normal, which
+      are similar within the parent LM's hue and surface normal ("pose_vectors")
+      tolerances for the channel. Propagation stops wherever the hue or the
+      surface normal changes abruptly, so e.g. on a mug it covers the side of
+      the cylinder (whose normal changes gradually from node to node), but not
+      its rim, bottom or handle, and on a cube a single face, but not the other
+      faces.
+    A propagation that stops before reaching `min_propagation_fraction` of the
+    graph's nodes is pushed through to the neighbors whose features differ.
+
+    A node's neighbors are its `num_propagation_neighbors` nearest nodes
+    (regardless of their distance), together with the nodes that have it among
+    their own nearest nodes, and it propagates to those with features similar to
+    its own, as long as at most `max_dissimilar_neighbors` of them are not
+    (allowing for noisy neighbors, which it does not propagate to).
+    A propagation therefore covers a contiguous region, including outlying nodes,
+    without jumping to disjoint regions (e.g. separate wheels on a car).
+
+    Input only propagates once the MLH establishes credibility: when the parent LM's
+    hypotheses updater deletes hypotheses (e.g. `BurstSamplingHypothesesUpdater`,
+    whose `EvidenceSlopeTracker` makes a hypothesis eligible for deletion once its
+    age reaches `min_age`), the MLH must have survived its first chance of being
+    deleted, i.e. its age must exceed `min_age`. Until then, a newly sampled
+    hypothesis that happens to have the most evidence does not reduce the salience
+    of its object (salience still relaxes), nor is a Goal generated to test it.
+    With an updater that never deletes hypotheses, input always propagates, and
+    Goals are generated as soon as the MLH is a known object.
+
+    The salience of the nodes is kept in a `ModelSalience` (`model_salience`),
+    which documents how it relaxes back to rest from above or below (over
+    `salience_relaxation_steps` steps, except on the steps a node's salience is
+    reduced), and how long it is kept: per
+    object, for the whole episode, including while the MLH is another object. A
+    change of the MLH object or rotation does not reset it; it only prompts a new
+    Goal (see `_check_need_new_output_goal`). As salience is indexed by node, in
+    the object's reference frame, it remains valid when the MLH rotation changes;
+    however, the nodes past propagations reached were found using the MLH pose at
+    the time (the seeds nearest the MLH location, and sensed surface normals
+    rotated by the MLH rotation), so if that pose was wrong, the wrong nodes were
+    reduced, and they are not restored until they relax.
     """
 
     def __init__(
         self,
         goal_tolerances=None,
-        elapsed_steps_factor=10,
-        min_post_goal_success_steps=np.inf,
-        x_percent_scale_factor=0.75,
-        wait_growth_multiplier=2,
+        elapsed_steps_trigger=20,
+        num_propagation_neighbors=10,
+        max_dissimilar_neighbors=2,
+        min_propagation_fraction: float | None = 0.05,
+        salience_reduction=0.2,
+        salience_reduction_falloff=0.5,
+        salience_relaxation_steps=50,
+        object_id_channel_bias=0.0,
         **kwargs,
     ) -> None:
-        """Initialize the Evidence GSG.
+        """Initialize the GSG.
 
         Args:
-            parent_lm: ?
-            goal_tolerances: ?
-            elapsed_steps_factor: Factor that considers the number of elapsed
-                steps as a possible condition for initiating a hypothesis-testing Goal;
-                should be set to an integer reflecting a number of steps. In general,
-                when we have taken number of non-Goal-driven steps
-                greater than elapsed_steps_factor, then this is an indication to
-                initiate a hypothesis-testing Goal. In addition however, we can
-                multiply elapsed_steps_factor by an exponentially increasing
-                wait-factor, such that we use longer and longer intervals as the
-                experiment
-                continues. Defaults to 10.
-            min_post_goal_success_steps: Number of necessary steps for a hypothesis
-                Goal to be considered. Unlike elapsed_steps_factor, this is a
-                *necessary* criteria for us to generate a new hypothesis-testing Goal.
-                For example, if set to 5, then the agent must take 5
-                non-hypothesis-testing steps before it can even consider generating a
-                new hypothesis-testing Goal. Infinity by default, resulting in no use
-                of the hypothesis-testing policy (desirable for unit tests etc.).
-                Defaults to np.infty.
-            x_percent_scale_factor: Scale x-percent threshold to decide when to focus
-                on pose rather than determining object ID; in particular, this is used
-                to determine whether the top object is sufficiently more likely (based
-                on MLH evidence) than the second MLH object to warrant focusing on
-                disambiguating the pose of the first; should be bounded between 0:1.0.
-                If x_percent_scale_factor=1.0, then will wait until the standard
-                x-percent threshold is exceeded, equivalent to the LM converging to a
-                single object, but not a pose. If it is <1.0, then we will start testing
-                pose of the MLH object even before we are entirely certain about its ID.
-                Defaults to 0.75.
-            wait_growth_multiplier: Multiplier used to increase the `wait_factor`, which
-                in turn controls how long to wait before the next jump attempt.
+            goal_tolerances: The tolerances for each attribute of the Goal that can be
+                used by the GSG when determining whether a Goal is achieved.
+            elapsed_steps_trigger: A Goal is generated every elapsed_steps_trigger
+                steps, even if the MLH has not changed. Defaults to 20.
+            num_propagation_neighbors: Number of nearest neighbors of each node
+                that, together with the nodes that have it among their own nearest
+                neighbors, must have similar features (e.g. store the same object
+                ID), up to max_dissimilar_neighbors, for a propagation to continue
+                from the node. Also the number of nodes
+                nearest the MLH location (or a Goal's target) that a propagation
+                begins from. On a wall
+                thinner than the spacing of nodes (e.g. a bowl's), about half of a
+                node's nearest neighbors are on the far side of the wall (see
+                `_far_side_pairs`), and so are ignored. Defaults to 10.
+            max_dissimilar_neighbors: The number of a node's neighbors whose
+                features (or object IDs) may differ from its own, without stopping
+                it from propagating to the others (which have similar features).
+                The features and object IDs stored in learned models are noisy, so
+                with 0 a single noisy neighbor stops a node from propagating; more
+                lets propagation leak across boundaries (e.g. onto a mug's
+                handle). Defaults to 2.
+            min_propagation_fraction: The fraction of the
+                graph's nodes a propagation must reach: when it stops before
+                reaching them, it is pushed through to the neighbors whose
+                features differ (see `_get_propagation_order`). This keeps
+                fragments of noisy features, and small parts like a mug's handle,
+                from being explained a few nodes at a time. None to not push
+                propagation through. Defaults to 0.05.
+            salience_reduction: How much the salience of the first node a
+                propagation reaches is reduced by (minimum salience is clamped at 0).
+                With 0.2, a part highlighted by a Goal (at salience 1) has to be
+                explained on five visits before it will not be tested at all.
+                Defaults to 0.2.
+            salience_reduction_falloff: Fraction by which the reduction falls off
+                along a propagation, linearly in the order the nodes are reached:
+                the last node reached is reduced by salience_reduction * (1 -
+                salience_reduction_falloff). 0 reduces every reached node by the
+                same amount, wherever it is relative to the first node. Defaults to 0.5.
+            salience_relaxation_steps: Number of steps over which the salience of
+                a node linearly relaxes to rest (0.5) from either 0 or 1 (see
+                `ModelSalience`). 0 to not relax salience. Defaults to 50 steps.
+            object_id_channel_bias: How strongly the sampling of a target favors
+                the object-ID channels of a graph that has any, in [0, 1]. The
+                sampling weight of each node of the graph's sensory channels is its
+                salience scaled by (1 - object_id_channel_bias), so 0 weights every
+                node by its salience alone, whatever its channel, and 1 samples
+                only from the object-ID channels (no Goal is generated once none of
+                their nodes has any salience). No effect on a graph without
+                object-ID channels. Defaults to 0.
             **kwargs: Additional keyword arguments.
+
+        Raises:
+            ValueError: If a salience or propagation parameter is out of range.
         """
         super().__init__(goal_tolerances, **kwargs)
+        self.elapsed_steps_trigger = elapsed_steps_trigger
+        self.num_propagation_neighbors = num_propagation_neighbors
+        self.max_dissimilar_neighbors = max_dissimilar_neighbors
+        self.min_propagation_fraction = min_propagation_fraction
+        self.salience_reduction = salience_reduction
+        self.salience_reduction_falloff = salience_reduction_falloff
+        self.model_salience = ModelSalience(salience_relaxation_steps)
+        self.object_id_channel_bias = object_id_channel_bias
 
-        self.elapsed_steps_factor = elapsed_steps_factor
-        self.min_post_goal_success_steps = min_post_goal_success_steps
-        self.x_percent_scale_factor = x_percent_scale_factor
-        self.wait_growth_multiplier = wait_growth_multiplier
+        if num_propagation_neighbors <= 0:
+            raise ValueError("num_propagation_neighbors must be positive")
+        if max_dissimilar_neighbors < 0:
+            raise ValueError("max_dissimilar_neighbors must be positive or 0")
+        if min_propagation_fraction is not None and (
+            min_propagation_fraction > 1 or min_propagation_fraction < 0
+        ):
+            raise ValueError("min_propagation_fraction must be in [0, 1] or None")
+        if salience_reduction > 1 or salience_reduction < 0:
+            raise ValueError("salience_reduction must be in [0, 1]")
+        if salience_reduction_falloff > 1 or salience_reduction_falloff < 0:
+            raise ValueError("salience_reduction_falloff must be in [0, 1]")
+        if object_id_channel_bias > 1 or object_id_channel_bias < 0:
+            raise ValueError("object_id_channel_bias must be in [0, 1]")
 
     # ======================= Public ==========================
 
-    # ------------------- Main Algorithm -----------------------
-
     def reset(self):
-        """Reset additional parameters specific to the Evidence GSG."""
+        """Reset the salience of all nodes, and the MLH at the last Goal."""
         super().reset()
+        self.model_salience.reset()
+        # Keyed by (graph_id, input_channel, number of nodes).
+        self._neighbor_cache: dict[tuple[str, str, int], csr_matrix] = {}
+        # For propagating sensory input (see `_get_similar_neighbors`), keyed by
+        # (graph_id, input_channel, number of nodes).
+        self._similar_neighbors_cache: dict[
+            tuple[str, str, int], tuple[csr_matrix, csr_matrix]
+        ] = {}
+        self._prev_goal_mlh: dict | None = None
+        self.propagation_records: list[PropagationRecord] = []
+        self.goal_propagation_record: PropagationRecord | None = None
 
-        self.focus_on_pose = False  # Whether the jump should be executed to focus on
-        # distinguishing between possible poses of the current MLH object, rather
-        # than trying to distinguish different possible object IDs.
-        self.wait_factor = 1  # Initial value; scales how long to wait before the
-        # next jump attempt
-        self.prev_top_mlhs = None  # Store the top two object hypothesis IDs from
-        # previous hypothesis-testing actions; used to track when these have changed,
-        # and therefore a possible reason to initiate another hypothesis-testing action.
-        # TODO M consider moving to buffer.
+    def step(self, ctx: RuntimeContext, observations):
+        """Update the salience of the parts of the MLH, then step the GSG.
+
+        A new `propagation_records` list is created on every step, holding the
+        propagations of sensed input that took place on that step, and
+        `goal_propagation_record` holds the hypothetical propagation from the
+        target of the Goal generated on that step, if any.
+        """
+        self.goal_propagation_record = None
+        self._update_salience(observations)
+        super().step(ctx, observations)
+
+    def get_salience(self, graph_id, input_channel) -> np.ndarray:
+        """Get the salience of each node of a graph.
+
+        TODO make this private, only public for visualization purposes.
+
+        Returns:
+            Array with one salience in [0, 1] per node of the graph of the given
+            input channel: how likely the node is to be selected for testing,
+            relative to the others (never, at 0; RESTING_SALIENCE when nothing is
+            known about it).
+        """
+        num_nodes = len(self.parent_lm.get_graph(graph_id, input_channel).pos)
+        return self.model_salience.get(graph_id, input_channel, num_nodes)
 
     # ======================= Private ==========================
 
     # ------------------- Main Algorithm -----------------------
 
-    def _generate_goal(self, observations) -> Goal:
-        """Use the hypothesis-testing policy to generate a Goal.
+    def _update_salience(self, observations) -> None:
+        """Reduce the salience of the parts of the MLH explained by this step's input.
 
-        The Goal will rapidly disambiguate the pose and/or ID of the object the
-        LM is currently observing.
+        The input propagates through the MLH's graphs (see
+        `_propagate_from_observations`), which reduces the salience of the nodes
+        it reaches; the salience of every other node relaxes by one step.
+        """
+        self.propagation_records = []
+        self._propagate_from_observations(observations)
+        reached: dict[tuple[str, str], list[np.ndarray]] = {}
+        for record in self.propagation_records:
+            key = (record.graph_id, record.input_channel)
+            reached.setdefault(key, []).append(record.node_order)
+        self.model_salience.relax(
+            except_nodes={key: np.concatenate(nodes) for key, nodes in reached.items()},
+            mlh_graph_id=self._get_mlh_graph_id(),
+        )
+
+    def _generate_goal(self, ctx: RuntimeContext, observations) -> Goal | None:
+        """Generate a Goal that moves the sensor to an unexplained part of the MLH.
 
         Returns:
-            A Goal for the motor system.
+            A Goal for the motor system, or a None-type Goal if no node of the
+            MLH object's graphs has any salience.
         """
-        # Determine where we want to test in the MLH graph
-        target_loc_id = self._compute_graph_mismatch()
+        graph_id = self._get_mlh_graph_id()
+        if graph_id is None:
+            return self._generate_none_goal()
 
-        # Get pose information for the target point
-        target_info = self._get_target_loc_info(target_loc_id)
+        mlh = self.parent_lm._get_current_mlh()
+        self._prev_goal_mlh = {
+            "graph_id": mlh["graph_id"],
+            "rotation": mlh["rotation"],
+        }
 
-        # Estimate how important this Goal will be for the Monty-system as a
-        # whole
-        goal_confidence = self.parent_lm.get_output().confidence
+        target = self._propose_target(ctx, graph_id)
+        if target is None:
+            logger.debug(f"No node of {graph_id} has any salience; no goal")
+            return self._generate_none_goal()
 
-        # Compute the Goal (for the motor-actuator)
-        return self._compute_goal_for_target_loc(
+        input_channel, node_id, object_id = target
+        target_info = self._get_target_loc_info(node_id, input_channel)
+        goal = self._compute_goal_for_target_loc(
             observations,
             target_info,
-            goal_confidence=goal_confidence,
+            goal_confidence=self.parent_lm.get_output().confidence,
         )
+        goal.info["target_node_id"] = node_id
+        goal.info["target_child_object_id"] = object_id
+        tested = "sensory features" if object_id is None else f"object ID {object_id}"
+        logger.debug(
+            f"Child objects goal: testing {tested} on channel {input_channel} "
+            f"(node {node_id}) of {graph_id}"
+        )
+        return goal
 
-    def _compute_graph_mismatch(self):
-        """Propose a point for the model to test.
-
-        The aim is to propose a point for the model to test, with the aim of performing
-        object pose and ID recognition, by looking at the graph of the most likely
-        object, and comparing it to the graph of the second most likely object. If there
-        is a local mismatch in the graphs (e.g. the presence of a handle in one and not
-        the other), this should return the necessary coordinates to move there.
-
-        Returns the index of the point in the graph of the most likely object that
-        should be tested, along with the size of the L-2 separation of this point to
-        the nearest point in the graph of the second most likely object.
-
-        --- Some Details ---
-        Part of this method transforms the graph of the most likely object into
-        the reference frame in which the 2nd most-likely object was *learned*.
-        We perform this operation because when comparing the two point-clouds (using
-        the points of the most-likely object as queries), we can then re-use the KDTree
-        already constructed for the 2nd most-likely object, hence the importance of
-        being in that reference frame
-
-        TODO M eventually can try looking at more objects, or flipping the MLH
-        object - e.g. if the two most likely are the mug and one of the handle-less
-        cups, then depending on the order in which we compare them, we may not
-        actually identify the handle as a good candidate to test (i.e. if one graph is
-        entirely a subset of the other graph). We could use the returned separation
-        distance to estimate which of these approaches would be better.
-        - i.e. imagine 2nd MLH is a mug with a handle, and MLH has no handle; when
-        checking all the points for the handleless mug, there will always be nearby
-        points.
-        - Re. implementing this: could start with the MLH as the query points, looking
-        for points with minimal neighbors with the 2nd most likely graph; if found
-        too many neighbors in a given radius (threshold dependent), this suggests
-        the 1st MLH graph is a sub-graph of the 2nd MLH; therefore, check whether
-        the 2nd graph has any points with few neighbors with the first; if still many
-        neighbors, this could then serve as a learning signal to merge the graphs?
-        (at least at some levels of hierarchy) --> NB merging should use "picky" graph-
-        building method to ensure we don't just double the number of points in the graph
-        unnecessarily.
-
-        TODO M consider adding a factor so that we ensure our testing spot is also far
-        away from any previously visited locations (at least according to MLH path),
-        including our current location.
+    def _propose_target(self, ctx: RuntimeContext, graph_id):
+        """Sample a node to test, and highlight the part of the model it is on.
 
         Returns:
-            The index of the point in the model to test.
+            The target, as returned by `_select_target`, whose part of the model
+            has had its salience raised (see `_excite_target_region`); or None if
+            no node has any salience.
         """
-        logger.debug("Proposing an evaluation location based on graph mismatch")
+        target = self._select_target(ctx, graph_id)
+        if target is not None:
+            self._excite_target_region(graph_id, *target)
+        return target
 
-        top_id, second_id = self.parent_lm.get_top_two_mlh_ids()
+    def _select_target(self, ctx: RuntimeContext, graph_id):
+        """Sample a node of the graph's channels to test, weighted by salience.
 
-        top_mlh = self.parent_lm.get_mlh_for_object(top_id)
-        # Determine the second most-likely object for saving to history, even if we
-        # are going to focus on pose mismatch
-        second_mlh_object = self.parent_lm.get_mlh_for_object(second_id)
+        The nodes of all of the graph's channels are sampled from together, each
+        with probability proportional to its salience, so nodes with no salience
+        are never sampled, and a channel's share of the samples is in proportion
+        to its number of (salient) nodes. If the graph has object-ID channels, the
+        weight of the nodes of its sensory channels is scaled by
+        (1 - object_id_channel_bias).
 
-        sensor_channel_name = self.parent_lm.buffer.get_first_sensory_input_channel()
+        Returns:
+            A tuple of (input_channel, node_id, object_id), where object_id is the
+            ID the node stores on an object-ID channel, or None on a sensory
+            channel; or None if no node has any (weighted) salience.
+        """
+        channels = self.parent_lm.get_input_channels_in_graph(graph_id)
+        object_id_channels = self._get_object_id_channels(graph_id)
+        graphs = [
+            self.parent_lm.get_graph(graph_id, input_channel=channel)
+            for channel in channels
+        ]
+        salience = [
+            self.model_salience.get(graph_id, channel, len(graph.pos))
+            for channel, graph in zip(channels, graphs, strict=True)
+        ]
+        if object_id_channels:
+            salience = [
+                s
+                if channel in object_id_channels
+                else s * (1 - self.object_id_channel_bias)
+                for channel, s in zip(channels, salience, strict=True)
+            ]
+        weights = np.concatenate(salience) if salience else np.empty(0)
+        total = weights.sum()
+        if total <= 0:
+            return None
 
-        top_mlh_graph = self.parent_lm.get_graph(
-            top_id, input_channel=sensor_channel_name
-        ).pos
+        sample = int(ctx.rng.choice(len(weights), p=weights / total))
+        first_node = np.cumsum([0] + [len(s) for s in salience])
+        index = int(np.searchsorted(first_node, sample, side="right") - 1)
+        channel, graph = channels[index], graphs[index]
+        node_id = sample - int(first_node[index])
+        object_id = None
+        if channel in object_id_channels:
+            object_id = int(self._get_feature_values(graph, "object_id")[node_id, 0])
+        return channel, node_id, object_id
 
-        if self.focus_on_pose:
-            # Overwrite the second most likely hypothesis with the second most likely
-            # *pose* of the most-likely object
-            second_id = top_id
-            _, second_mlh = self.parent_lm.get_top_two_pose_hypotheses_for_graph_id(
-                top_id
+    def _propagate_from_observations(self, observations) -> None:
+        """Reduce the salience of the parts of the MLH explained by this step's input.
+
+        The input received on each channel of the MLH graph (an object ID from a
+        lower-level LM, or sensory features) propagates through the nodes with
+        similar features (see `_propagate`). Nothing propagates until the MLH has
+        survived its first chance of being deleted (see `_mlh_survived_deletion`).
+        """
+        graph_id = self._get_mlh_graph_id()
+        if graph_id is None:
+            return
+        if not self._mlh_survived_deletion(graph_id):
+            logger.debug(
+                f"MLH of {graph_id} has not yet survived its first chance of "
+                "deletion; not propagating"
             )
+            return
 
+        mlh = self.parent_lm._get_current_mlh()
+        channels = self.parent_lm.get_input_channels_in_graph(graph_id)
+        for percept in observations:
+            if percept.sender_id in channels:
+                self._propagate(graph_id, percept.sender_id, percept, mlh)
+
+    def _propagate(self, graph_id, input_channel, percept: Message, mlh) -> None:
+        """Propagate from the MLH location through nodes with similar features.
+
+        The features compared are those the channel's graph stores (see
+        `_get_propagation_features`): the object ID on a channel receiving object
+        IDs from a lower-level LM, and the hue and surface normal on a channel
+        receiving sensory input. The propagation only begins if the received
+        features are predicted by the MLH, i.e. they are similar to the features
+        of one of the nodes nearest the MLH location that lie within the parent
+        LM's max_match_distance (with a sensed surface normal rotated into the
+        model's frame by the MLH rotation). It then begins from those of the nodes
+        nearest the MLH location that are similar to the nearest such node, and
+        continues through the nodes with features similar to their neighbors'
+        (see `_get_similar_neighbors`). Nodes on the far side of a thin wall (see
+        `_far_side_pairs`) are ignored throughout.
+        """
+        graph = self.parent_lm.get_graph(graph_id, input_channel=input_channel)
+        features = self._get_propagation_features(graph, input_channel)
+        sensed = {
+            name: value
+            for name, value in self._get_sensed_propagation_features(
+                percept, mlh["rotation"]
+            ).items()
+            if name in features
+        }
+        if not sensed:
+            return
+
+        seeds, seed_distances = self._get_nearest_nodes(graph, mlh["location"])
+        nearby = seeds[seed_distances <= self.parent_lm.max_match_distance]
+        predicted = nearby[
+            self._similar_features(input_channel, features, nearby, sensed)
+        ]
+        if len(predicted) == 0:
+            return
+        reference = {name: values[predicted[0]] for name, values in features.items()}
+        seeds = self._seeds_like(input_channel, features, seeds, reference)
+
+        propagation, surface = self._get_similar_neighbors(
+            graph_id, input_channel, graph, features
+        )
+        self._propagate_from_seeds(
+            graph_id,
+            input_channel,
+            seeds,
+            propagation,
+            surface,
+            object_id=sensed.get("object_id"),
+        )
+
+    def _excite_target_region(
+        self, graph_id, input_channel, node_id, object_id=None
+    ) -> None:
+        """Raise the salience of the part of the model a Goal's target is on.
+
+        A hypothetical propagation, as if the target's location were sensed, with
+        the features the target stores: it begins from those of the nodes nearest
+        the target that are similar to it (as `_propagate` begins from those
+        nearest the MLH location that are similar to the sensed input), and
+        continues through the graph of the target's channel as a propagation of
+        sensed input would, but raises the salience of the nodes it reaches to
+        MAX_SALIENCE rather than reducing it. It is recorded in
+        `goal_propagation_record`. Only the graph of the target's channel is
+        propagated through.
+
+        Args:
+            graph_id: The graph (the MLH object) the target is a node of.
+            input_channel: The input channel whose graph the target is a node of.
+            node_id: The target node.
+            object_id: The object ID the target stores, or None on a sensory
+                channel.
+        """
+        graph = self.parent_lm.get_graph(graph_id, input_channel=input_channel)
+        num_nodes = len(graph.pos)
+        features = self._get_propagation_features(graph, input_channel)
+        if not features:
+            # Nothing to compare, so sensing the target would not propagate.
+            self.model_salience.excite(
+                graph_id, input_channel, num_nodes, np.array([node_id])
+            )
+            return
+        reference = {name: values[node_id] for name, values in features.items()}
+        seeds, _ = self._get_nearest_nodes(graph, graph.pos[node_id])
+        seeds = self._seeds_like(input_channel, features, seeds, reference)
+        if node_id not in seeds:
+            seeds = np.concatenate([[node_id], seeds])
+
+        propagation, surface = self._get_similar_neighbors(
+            graph_id, input_channel, graph, features
+        )
+        self._propagate_from_seeds(
+            graph_id,
+            input_channel,
+            seeds,
+            propagation,
+            surface,
+            object_id=object_id,
+            hypothetical=True,
+        )
+
+    def _seeds_like(self, input_channel, features, candidates, reference):
+        """Get the candidate seeds with features similar to a reference node's.
+
+        Args:
+            input_channel: The input channel of the graph the candidates belong to.
+            features: The compared features of every node (see
+                `_get_propagation_features`).
+            candidates: The nodes that may be seeds.
+            reference: The features of the reference node.
+
+        Returns:
+            The candidates that are not on the far side of a thin wall from the
+            reference (see `_far_side_pairs`), and whose features are similar to
+            its features, in the order given.
+        """
+        return candidates[
+            ~self._far_side(features, candidates, reference)
+            & self._similar_features(input_channel, features, candidates, reference)
+        ]
+
+    def _propagate_from_seeds(
+        self,
+        graph_id,
+        input_channel,
+        seeds,
+        propagation,
+        surface,
+        object_id,
+        hypothetical=False,
+    ) -> None:
+        """Propagate from seeds through the graph, changing the reached salience.
+
+        The propagation (see `_get_propagation_order`) is recorded, with the
+        reached nodes in the order they were reached: for input that was sensed,
+        it is appended to `propagation_records`, and the salience of each reached
+        node is reduced (see `_salience_reductions`); for a hypothetical
+        propagation from a Goal's target, it is kept in `goal_propagation_record`,
+        and the salience of each reached node is raised to MAX_SALIENCE.
+
+        Args:
+            graph_id: The graph to propagate through.
+            input_channel: The input channel whose graph to propagate through.
+            seeds: The nodes to begin propagating from.
+            propagation: The propagation matrix of the graph: a sparse
+                (num_nodes x num_nodes) matrix with an edge at (node, neighbor)
+                wherever the node propagates to the neighbor.
+            surface: The surface matrix of the graph (see
+                `_get_propagation_order`).
+            object_id: The received object ID (or the one a Goal's target
+                stores), or None for sensory features.
+            hypothetical: Whether the propagation is from a Goal's target rather
+                than sensed input.
+        """
+        order, hops, stage, predecessor, min_size = self._get_propagation_order(
+            seeds, propagation, surface
+        )
+        num_nodes = propagation.shape[0]
+        if hypothetical:
+            reduction = np.zeros(len(order))
+            self.model_salience.excite(graph_id, input_channel, num_nodes, order)
         else:
-            second_mlh = second_mlh_object
-
-        # == Corrective transformation ==
-        # Fully correct the origin and rotation of the top object's graph so it is in
-        # the same reference frame as the second object's graph was learned
-        # Note the graph of the second most likely object is already in the same
-        # reference frame (i.e. the one from learning) used when constructing the KDTree
-
-        # Convert to environmental coordinates, and normalize by current MLH location
-        # TODO M refactor this into a function that can be reapplied to arbitrary graphs
-        # Note the MLH rotation is the rotation required to match a displacement to
-        # a model, so it is the *inverse* of e.g. the ground-truth rotation
-        # TODO M: See if apply_rf_transform_to_points could be used here
-        rotated_graph = top_mlh["rotation"].inv().apply(top_mlh_graph)
-        current_mlh_location = top_mlh["rotation"].inv().apply(top_mlh["location"])
-        top_mlh_graph = rotated_graph - current_mlh_location
-        # Convert from environmental coordinates to the learned coordinate of 2nd object
-        # Thus we don't need to invert the stored rotation, as we would like to actually
-        # apply the inverse form.
-        top_mlh_graph = (
-            second_mlh["rotation"].apply(top_mlh_graph) + second_mlh["location"]
+            reduction = self._salience_reductions(len(order))
+            self.model_salience.reduce(
+                graph_id, input_channel, num_nodes, order, reduction
+            )
+        record = PropagationRecord(
+            graph_id=graph_id,
+            input_channel=input_channel,
+            object_id=object_id,
+            node_order=order,
+            seeds=np.asarray(seeds, dtype=int).reshape(-1),
+            hops=hops,
+            stage=stage,
+            predecessor=predecessor,
+            sinks=order[propagation.getnnz(axis=1)[order] == 0],
+            min_size=min_size,
+            reduction=reduction,
+            hypothetical=hypothetical,
+        )
+        if hypothetical:
+            self.goal_propagation_record = record
+        else:
+            self.propagation_records.append(record)
+        nodes = (
+            "with similar features"
+            if object_id is None
+            else f"storing object ID {object_id}"
+        )
+        change = "Raised the salience of" if hypothetical else "Reduced the salience of"
+        logger.debug(
+            f"{change} {len(order)} nodes {nodes} on channel {input_channel} of "
+            f"{graph_id}"
         )
 
-        # Perform the same transformation to the estimated location (sanity check)
-        transformed_current_loc = top_mlh["rotation"].inv().apply(
-            top_mlh["location"]
-        ) - top_mlh["rotation"].inv().apply(top_mlh["location"])
-        transformed_current_loc = (
-            second_mlh["rotation"].apply(transformed_current_loc)
-            + second_mlh["location"]
+    def _salience_reductions(self, num_reached) -> np.ndarray:
+        """Get the salience reduction of each node a propagation reached.
+
+        The first node reached is reduced by salience_reduction, falling off
+        linearly in the order the nodes were reached to salience_reduction * (1 -
+        salience_reduction_falloff) at the last.
+
+        Args:
+            num_reached: The number of nodes the propagation reached.
+
+        Returns:
+            The reduction of each reached node, in the order they were reached.
+        """
+        scale = np.ones(num_reached)
+        if num_reached > 1:
+            scale -= (
+                self.salience_reduction_falloff
+                * np.arange(num_reached)
+                / (num_reached - 1)
+            )
+        return self.salience_reduction * scale
+
+    def _get_propagation_order(
+        self, seeds, propagation, surface=None
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
+        """Propagate from seeds through a graph, without changing any salience.
+
+        A breadth-first search from the seeds along the edges of the propagation
+        matrix: every reached node reaches the nodes it has edges to, and the
+        propagation then continues from each of them. Whenever the propagation
+        stops having reached fewer than min_propagation_fraction of the graph's
+        nodes (e.g. on a fragment of noisy features, or a small part like a mug's
+        handle), it is pushed through: every unreached node that
+        a reached node has an edge to in the surface matrix (i.e. on the same side
+        of the surface, whether or not their features are similar) is reached, and
+        the propagation continues from them, but only as many hops as it takes to
+        reach min_propagation_fraction of the nodes (so e.g. a propagation pushed
+        from the handle onto the side of a mug does not go on to cover the side).
+
+        Args:
+            seeds: The nodes to begin propagating from.
+            propagation: The propagation matrix of the graph (see
+                `_propagate_from_seeds`).
+            surface: The surface matrix of the graph: a sparse (num_nodes x
+                num_nodes) matrix with an edge at (node, neighbor) for every
+                neighbor on the same side of the surface, or None to not push
+                the propagation through.
+
+        Returns:
+            The reached nodes, in the order they were reached: by increasing
+            number of hops from the seeds, then, after each push, from the nodes
+            pushed through to (nodes the same number of hops away are in index
+            order); for each of them, its number of hops from the nodes its stage
+            began from, its stage (0 for the propagation from the seeds, n for
+            the n-th push-through), and the node it was reached from (-1 for the
+            nodes a stage began from); and the number of nodes the propagation
+            had to reach (0 if it was never pushed through).
+        """
+        num_nodes = propagation.shape[0]
+        sources = np.asarray(seeds, dtype=int).reshape(-1)
+        empty = np.empty(0, dtype=int)
+        if len(sources) == 0:
+            return empty, empty, empty, empty, 0.0
+        min_size = 0
+        if surface is not None and self.min_propagation_fraction:
+            min_size = self.min_propagation_fraction * num_nodes
+        reached = np.zeros(num_nodes, dtype=bool)
+        order, hops, stages, predecessors = [], [], [], []
+        stage = 0
+        while True:
+            # The number of hops from the sources to each node the propagation reaches,
+            # by a breadth-first search (inf for the nodes it does not reach), and
+            # the node each is reached from (-9999 for the sources).
+            stage_hops, predecessor, _ = dijkstra(
+                propagation,
+                directed=True,
+                indices=sources,
+                min_only=True,
+                unweighted=True,
+                return_predecessors=True,
+            )
+            stage_hops[reached] = np.inf
+            new = np.flatnonzero(np.isfinite(stage_hops))
+            new = new[np.argsort(stage_hops[new], kind="stable")]
+            if stage > 0:
+                # Only propagate as many hops as reaching min_size nodes takes,
+                # i.e. the hops of the node that reaches it.
+                needed = int(np.ceil(min_size)) - np.count_nonzero(reached)
+                if needed < len(new):
+                    new = new[stage_hops[new] <= stage_hops[new[needed - 1]]]
+            reached[new] = True
+            order.append(new)
+            hops.append(stage_hops[new].astype(int))
+            stages.append(np.full(len(new), stage))
+            predecessors.append(np.maximum(predecessor[new], -1))
+            if np.count_nonzero(reached) >= min_size:
+                break
+            # Push through: the unreached neighbors (on the same side of the
+            # surface) of the reached nodes become the next stage's sources.
+            sources = np.flatnonzero((surface.T @ reached.astype(float) > 0) & ~reached)
+            if len(sources) == 0:
+                break
+            stage += 1
+        return (
+            np.concatenate(order),
+            np.concatenate(hops),
+            np.concatenate(stages),
+            np.concatenate(predecessors),
+            min_size if stage > 0 else 0.0,
         )
-        assert np.all(transformed_current_loc == second_mlh["location"]), (
-            "Graph transformation to 2nd object reference frame not returning correct "
-            "transformed location"
+
+    def _get_nearest_nodes(self, graph, location) -> tuple[np.ndarray, np.ndarray]:
+        """Get the num_propagation_neighbors nodes of a graph nearest a location.
+
+        The location is in the model's frame, e.g. the MLH location, or a Goal's
+        target.
+
+        Returns:
+            The nodes, nearest first, and their distances from the location.
+        """
+        num_seeds = min(self.num_propagation_neighbors, len(graph.pos))
+        query = np.atleast_2d(np.asarray(location, dtype=float))
+        seeds = np.asarray(
+            graph.find_nearest_neighbors(query, num_neighbors=num_seeds)
+        ).reshape(-1)
+        distances = np.asarray(
+            graph.find_nearest_neighbors(
+                query, num_neighbors=num_seeds, return_distance=True
+            )
+        ).reshape(-1)
+        return seeds, distances
+
+    def _get_max_hue_difference(self, input_channel) -> float | None:
+        """Get the largest hue difference between similar features on a channel.
+
+        This is the parent LM's hue tolerance for the channel (the first entry of
+        its "hsv" tolerances): the circular hue distance (in [0, 0.5]) at which
+        the LM's feature evidence for hue falls to 0.
+
+        Returns:
+            The largest hue difference, or None if the LM has no hue tolerance
+            for the channel (it does not compare hue there), in which case
+            propagation does not compare hue either.
+        """
+        tolerances = getattr(self.parent_lm, "tolerances", None) or {}
+        hsv = tolerances.get(input_channel, {}).get("hsv")
+        if hsv is None:
+            return None
+        return float(np.asarray(hsv, dtype=float).reshape(-1)[0])
+
+    def _get_max_normal_angle(self, input_channel) -> float | None:
+        """Get the largest angle between similar surface normals on a channel.
+
+        This is the parent LM's tolerance for the first pose vector (the surface
+        normal) on the channel, which the LM stores in radians (configured in
+        degrees, 30 by default; see `add_pose_features_to_tolerances`).
+
+        Returns:
+            The largest angle, in radians, or None if the LM has no pose vector
+            tolerance for the channel, in which case propagation does not compare
+            surface normals.
+        """
+        tolerances = getattr(self.parent_lm, "tolerances", None) or {}
+        pose_vectors = tolerances.get(input_channel, {}).get("pose_vectors")
+        if pose_vectors is None:
+            return None
+        return float(np.asarray(pose_vectors, dtype=float).reshape(-1)[0])
+
+    def _get_propagation_features(self, graph, input_channel) -> dict[str, np.ndarray]:
+        """Get the features of every node of a graph that propagation compares.
+
+        On a channel receiving object IDs from a lower-level LM, only the object
+        ID is compared: the pose vectors stored there are the orientation of the
+        child object, not a surface normal. On any other channel, the hue and the
+        surface normal are compared.
+
+        Returns:
+            Arrays of each compared feature the graph stores, with one row per node:
+            "object_id", or "hsv" (hue, saturation and value) and "normal" (the
+            unit surface normal, which also identifies the far side of thin walls,
+            even if its similarity is not compared; see `_get_max_normal_angle`).
+            Hue is omitted when not compared on the channel (see
+            `_get_max_hue_difference`).
+        """
+        feature_mapping = graph.feature_mapping or {}
+        if "object_id" in feature_mapping:
+            return {"object_id": self._get_feature_values(graph, "object_id")[:, 0]}
+        features = {}
+        if (
+            self._get_max_hue_difference(input_channel) is not None
+            and "hsv" in feature_mapping
+        ):
+            features["hsv"] = self._get_feature_values(graph, "hsv")[:, :3]
+        if "pose_vectors" in feature_mapping:
+            normals = self._get_feature_values(graph, "pose_vectors")[:, :3]
+            features["normal"] = normals / np.maximum(
+                np.linalg.norm(normals, axis=1, keepdims=True), 1e-12
+            )
+        return features
+
+    def _get_sensed_propagation_features(self, percept: Message, rotation) -> dict:
+        """Get the received features that propagation compares.
+
+        Args:
+            percept: The input: sensory features, or an object ID from a
+                lower-level LM.
+            rotation: The MLH rotation, which rotates the sensed (body-frame)
+                surface normal into the model's frame.
+
+        Returns:
+            The received features, in the format of `_get_propagation_features`
+            (with one value per feature, and the normal in the model's frame), for
+            those the percept carries. Only the features also present in the
+            stored ones are compared (e.g. not the pose of a child object).
+        """
+        non_morphological = percept.non_morphological_features or {}
+        morphological = percept.morphological_features or {}
+        sensed = {}
+        if non_morphological.get("object_id") is not None:
+            sensed["object_id"] = int(
+                np.asarray(non_morphological["object_id"]).reshape(-1)[0]
+            )
+        if non_morphological.get("hsv") is not None:
+            sensed["hsv"] = np.asarray(non_morphological["hsv"], dtype=float)[:3]
+        pose_vectors = morphological.get("pose_vectors")
+        if pose_vectors is not None:
+            if isinstance(pose_vectors, SurfacePoseVectors):
+                sensed_normal = pose_vectors.surface_normal
+            elif isinstance(pose_vectors, SurfaceNormal):
+                sensed_normal = pose_vectors.value
+            elif isinstance(pose_vectors, OrientationMatrix):
+                sensed_normal = pose_vectors.value[0]
+            else:
+                sensed_normal = np.asarray(pose_vectors, dtype=float).reshape(3, 3)[0]
+            normal = rotation.apply(sensed_normal)
+            sensed["normal"] = normal / np.linalg.norm(normal)
+        return sensed
+
+    def _similar_features(
+        self, input_channel, features, nodes, reference
+    ) -> np.ndarray:
+        """Check which of a set of nodes have features similar to a reference.
+
+        Only the features present in both `features` and `reference` are compared.
+
+        Args:
+            input_channel: The input channel of the graph the nodes belong to.
+            features: The compared features of every node (see
+                `_get_propagation_features`).
+            nodes: The nodes to check.
+            reference: The features to compare them to, in the same format (one
+                value per feature).
+
+        Returns:
+            Whether each node's features are similar to the reference.
+        """
+        return self._similar_feature_pairs(
+            input_channel,
+            {name: values[nodes] for name, values in features.items()},
+            {
+                name: np.broadcast_to(value, (len(nodes), *np.shape(value)))
+                for name, value in reference.items()
+            },
         )
 
-        # Perform kdtree search to identify the point with the most distant
-        # nearest-neighbor
-        # Note we ultimately want the target location to be one on the most likely
-        # graph, so we pass the top-MLH graph in as the query points
-        second_mlh_graph = self.parent_lm.get_graph(
-            second_id, input_channel=sensor_channel_name
+    def _similar_feature_pairs(
+        self, input_channel, features_a, features_b
+    ) -> np.ndarray:
+        """Check which pairs of features are similar.
+
+        Object IDs are similar only if they are the same. Hues are similar if they
+        differ by at most the parent LM's hue tolerance for the channel (see
+        `_get_max_hue_difference`), and surface normals if they differ by at most
+        its surface normal tolerance (see `_get_max_normal_angle`).
+
+        Args:
+            input_channel: The input channel the features were received on.
+            features_a: Arrays of features, with one row per pair.
+            features_b: Arrays of the features to compare them to, likewise.
+
+        Returns:
+            Whether the features of each pair are similar, comparing only the
+            features present in both.
+        """
+        num_pairs = len(next(iter(features_a.values()), []))
+        similar = np.ones(num_pairs, dtype=bool)
+        if "object_id" in features_a and "object_id" in features_b:
+            similar &= features_a["object_id"] == features_b["object_id"]
+        max_hue_difference = self._get_max_hue_difference(input_channel)
+        if (
+            max_hue_difference is not None
+            and "hsv" in features_a
+            and "hsv" in features_b
+        ):
+            hsv_a, hsv_b = features_a["hsv"], features_b["hsv"]
+            hue_difference = np.abs(hsv_a[:, 0] - hsv_b[:, 0])
+            hue_difference = np.minimum(hue_difference, 1.0 - hue_difference)
+            similar &= ~(self._chromatic(hsv_a) & self._chromatic(hsv_b)) | (
+                hue_difference <= max_hue_difference
+            )
+        max_normal_angle = self._get_max_normal_angle(input_channel)
+        if (
+            max_normal_angle is not None
+            and "normal" in features_a
+            and "normal" in features_b
+        ):
+            cosine = np.sum(features_a["normal"] * features_b["normal"], axis=1)
+            similar &= cosine >= np.cos(max_normal_angle)
+        return similar
+
+    @staticmethod
+    def _chromatic(hsv, min_saturation=0.1, min_value=0.1) -> np.ndarray:
+        """Check which colors have a meaningful hue.
+
+        Hue is only meaningful for a color with enough chroma: a difference
+        between its brightest and darkest RGB channels that is large compared to
+        sensor noise. In HSV, chroma is saturation * value, where value is the
+        brightest channel and saturation is the difference relative to it, so
+        both are needed. Saturation alone does not do: being a ratio, for a dark
+        color it is the ratio of two small, noisy numbers, so a near-black color
+        can have any saturation (e.g. RGB (0.02, 0.01, 0.0) has saturation 1) and
+        an essentially random hue. The minimum value rules out such dark colors,
+        and the minimum saturation rules out greys of any brightness, including
+        near-white: unlike lightness in HSL, a value near 1 does not mean white
+        (e.g. pure red has value 1 and a well-defined hue); white has a value near
+        1 and a saturation near 0, so it is excluded by the minimum saturation, as
+        are washed-out specular highlights.
+
+        Args:
+            hsv: Colors, with one row of (hue, saturation, value) per color.
+            min_saturation: Minimum saturation for a hue to be meaningful.
+            min_value: Minimum value for a hue to be meaningful.
+
+        Returns:
+            Whether each color's hue is meaningful.
+        """
+        return (hsv[:, 1] >= min_saturation) & (hsv[:, 2] >= min_value)
+
+    @staticmethod
+    def _far_side_pairs(normals_a, normals_b, min_far_side_angle=135.0) -> np.ndarray:
+        """Check which pairs of nodes are on opposite sides of a thin wall.
+
+        Two neighboring nodes whose surface normals face away from each other by
+        at least min_far_side_angle (in degrees) are on the far side of a thin
+        wall from each other (e.g. the inside and outside of a mug), so the one
+        neither stops a propagation from the other nor is propagated to.
+
+        Args:
+            normals_a: Unit surface normals, with one row per pair.
+            normals_b: The unit surface normals to compare them to, likewise.
+            min_far_side_angle: Smallest angle between the normals of two nodes
+                on opposite sides of a wall.
+
+        Returns:
+            Whether the nodes of each pair are on opposite sides of a wall.
+        """
+        cosine = np.sum(normals_a * normals_b, axis=-1)
+        return cosine <= np.cos(np.radians(min_far_side_angle))
+
+    def _far_side(self, features, nodes, reference) -> np.ndarray:
+        """Check which of a set of nodes are on the far side of a thin wall.
+
+        Args:
+            features: The compared features of every node (see
+                `_get_propagation_features`).
+            nodes: The nodes to check.
+            reference: The features of the node on the near side.
+
+        Returns:
+            Whether each node is on the far side of a wall from the reference
+            (see `_far_side_pairs`; never, if normals are not compared).
+        """
+        if "normal" not in features or "normal" not in reference:
+            return np.zeros(len(nodes), dtype=bool)
+        return self._far_side_pairs(features["normal"][nodes], reference["normal"])
+
+    def _get_similar_neighbors(
+        self, graph_id, input_channel, graph, features
+    ) -> tuple[csr_matrix, csr_matrix]:
+        """Get the edges of a graph for propagating through similar features.
+
+        Neighbors on the far side of a thin wall from a node (see
+        `_far_side_pairs`) are not its neighbors here, as they are not part of the
+        same surface. A node propagates to the neighbors with features similar to its
+        own (e.g. storing the same object ID) if at most max_dissimilar_neighbors
+        of its neighbors are not.
+
+        Returns:
+            The propagation matrix (see `_propagate_from_seeds`), with an edge from
+            each node to the neighbors it propagates to, and the surface matrix
+            (see `_get_propagation_order`), with an edge from each node to every
+            neighbor on the same side of the surface, whether or not their
+            features are similar.
+        """
+        key = (graph_id, input_channel, len(graph.pos))
+        if key not in self._similar_neighbors_cache:
+            num_nodes = len(graph.pos)
+            source, target = self._get_neighbor_matrix(
+                graph_id, input_channel, graph
+            ).nonzero()
+            if "normal" in features:
+                near_side = ~self._far_side_pairs(
+                    features["normal"][source], features["normal"][target]
+                )
+                source, target = source[near_side], target[near_side]
+            surface = self._edge_matrix(source, target, num_nodes)
+            similar = self._similar_feature_pairs(
+                input_channel,
+                {name: values[source] for name, values in features.items()},
+                {name: values[target] for name, values in features.items()},
+            )
+            num_dissimilar = np.bincount(source[~similar], minlength=num_nodes)
+            propagates = (surface.getnnz(axis=1) > 0) & (
+                num_dissimilar <= self.max_dissimilar_neighbors
+            )
+            keep = similar & propagates[source]
+            propagation = self._edge_matrix(source[keep], target[keep], num_nodes)
+            self._similar_neighbors_cache[key] = (propagation, surface)
+        return self._similar_neighbors_cache[key]
+
+    @staticmethod
+    def _edge_matrix(source, target, num_nodes) -> csr_matrix:
+        """Build the sparse adjacency matrix of a set of directed edges.
+
+        Args:
+            source: The node each edge starts from.
+            target: The node each edge leads to.
+            num_nodes: The number of nodes in the graph.
+
+        Returns:
+            Sparse (num_nodes x num_nodes) matrix with a 1 at (source, target) for
+            every edge.
+        """
+        return csr_matrix(
+            (np.ones(len(source)), (source, target)), shape=(num_nodes, num_nodes)
         )
-        radius_node_dists = second_mlh_graph.find_nearest_neighbors(
-            top_mlh_graph,
-            num_neighbors=1,
-            return_distance=True,
+
+    def _get_neighbor_matrix(self, graph_id, input_channel, graph) -> csr_matrix:
+        """Get the two-way nearest-neighbor relations of every node of a graph.
+
+        A node's neighbors are its num_propagation_neighbors nearest nodes,
+        together with every node that has it among their own
+        num_propagation_neighbors nearest nodes. Nearest-neighbor relations are
+        not mutual, so without the latter, an outlying node (whose nearest nodes
+        all have closer neighbors of their own) could never be reached.
+
+        Args:
+            graph_id: The graph whose nodes to get the neighbors of.
+            input_channel: The input channel of the graph.
+            graph: The graph.
+
+        Returns:
+            Sparse (num_nodes x num_nodes) matrix with a 1 at (node, neighbor) for
+            every neighbor of every node (excluding the node itself).
+        """
+        pos = np.asarray(graph.pos, dtype=float)
+        num_nodes = len(pos)
+        key = (graph_id, input_channel, num_nodes)
+        if key not in self._neighbor_cache:
+            k = min(self.num_propagation_neighbors, num_nodes - 1)
+            if k < 1:
+                neighbors = csr_matrix((num_nodes, num_nodes), dtype=float)
+            else:
+                # Nodes are excluded from their own nearest neighbors by index, so
+                # that nodes sharing a location are still each other's neighbors.
+                nearest = kneighbors_graph(pos, n_neighbors=k, include_self=False)
+                neighbors = ((nearest + nearest.T) > 0).astype(float).tocsr()
+                neighbors.sort_indices()
+            self._neighbor_cache[key] = neighbors
+        return self._neighbor_cache[key]
+
+    def _check_need_new_output_goal(
+        self,
+        ctx: RuntimeContext,  # noqa: ARG002
+        output_goal_achieved,
+    ) -> bool:
+        """Determine whether the GSG should generate a new output Goal.
+
+        Success in achieving the Goal is not an indication to need a new one, as
+        the sensor should explore the tested location for a while. No Goal is
+        generated until the MLH has survived its first chance of being deleted
+        (see `_mlh_survived_deletion`), as a newly sampled hypothesis is not yet
+        credible enough to be tested. After that, a new Goal is generated if the MLH
+        (object or rotation) has changed since the last Goal, or every
+        elapsed_steps_trigger steps.
+
+        Returns:
+            Whether the GSG should generate a new output Goal.
+        """
+        if output_goal_achieved:
+            return False
+
+        graph_id = self._get_mlh_graph_id()
+        if graph_id is None:
+            return False
+
+        if not self._mlh_survived_deletion(graph_id):
+            logger.debug(
+                f"MLH of {graph_id} has not yet survived its first chance of "
+                "deletion; no goal"
+            )
+            return False
+
+        if self._mlh_changed_since_last_goal():
+            logger.debug("Child objects goal indicated: MLH changed")
+            return True
+
+        num_elapsed_steps = self._get_num_steps_post_output_goal_generated()
+        if num_elapsed_steps % self.elapsed_steps_trigger == 0:
+            logger.debug("Child objects goal indicated: sufficient steps elapsed")
+            return True
+
+        return False
+
+    def _mlh_changed_since_last_goal(self) -> bool:
+        """Check whether the MLH object or rotation changed since the last Goal.
+
+        Returns:
+            Whether the MLH changed; True if no Goal has been generated yet.
+        """
+        if self._prev_goal_mlh is None:
+            return True
+        mlh = self.parent_lm._get_current_mlh()
+        if mlh["graph_id"] != self._prev_goal_mlh["graph_id"]:
+            return True
+        return not np.allclose(
+            mlh["rotation"].as_matrix(), self._prev_goal_mlh["rotation"].as_matrix()
         )
 
-        target_loc_id = np.argmax(radius_node_dists)
+    # ------------------ Getters & Setters ---------------------
 
-        self.prev_top_mlhs = [top_mlh, second_mlh_object]
+    def _get_mlh_graph_id(self) -> str | None:
+        """Get the graph ID of the MLH, if it is a known object.
 
-        return target_loc_id
+        Returns:
+            The graph ID, or None before the MLH has been determined.
+        """
+        graph_id = self.parent_lm._get_current_mlh()["graph_id"]
+        if graph_id not in self.parent_lm.get_all_known_object_ids():
+            return None
+        return graph_id
 
-    def _get_target_loc_info(self, target_loc_id):
-        """Given a target location ID, get the target location and surface normal.
+    def _mlh_survived_deletion(self, graph_id) -> bool:
+        """Whether the MLH hypothesis has survived its first chance of deletion.
+
+        The parent LM's hypotheses updater (e.g. `BurstSamplingHypothesesUpdater`)
+        tracks the age of each hypothesis of each object in an
+        `EvidenceSlopeTracker`, in the order of the LM's hypotheses (which the
+        MLH's mlh_id indexes). A hypothesis becomes eligible for deletion once its
+        age reaches the tracker's `min_age`; it is considered for deletion at the
+        start of the next update, which ages it to `min_age + 1` if it survives.
+        The parent LM updates its hypotheses before stepping the GSG, so the age
+        read here is the one after this step's update.
+
+        Returns:
+            Whether the MLH's age exceeds `min_age`; True if the hypotheses
+            updater does not track ages (it never deletes hypotheses), and False
+            if it does not track the MLH's.
+        """
+        updater = getattr(self.parent_lm, "hypotheses_updater", None)
+        trackers = getattr(updater, "evidence_slope_trackers", None)
+        if trackers is None:
+            logger.debug("No hypothesis trackers configured for propagation to check.")
+            return True
+        tracker = trackers.get(graph_id)
+        mlh_id = self.parent_lm._get_current_mlh()["mlh_id"]
+        if tracker is None or mlh_id is None or mlh_id >= tracker.total_size():
+            return False
+        return bool(tracker.hyp_ages()[mlh_id] > tracker.min_age)
+
+    def _get_object_id_channels(self, graph_id) -> list[str]:
+        """Get the input channels of a graph that store "object_id" features.
+
+        Returns:
+            The input channels of the graph that receive object IDs from other LMs.
+        """
+        channels = []
+        for channel in self.parent_lm.get_input_channels_in_graph(graph_id):
+            graph = self.parent_lm.get_graph(graph_id, input_channel=channel)
+            if graph.feature_mapping and "object_id" in graph.feature_mapping:
+                channels.append(channel)
+        return channels
+
+    # ------------- Goals for a target location on the MLH -------------
+
+    def _get_target_loc_info(self, target_loc_id, input_channel):
+        """Given a target location ID and channel, get the location and surface normal.
 
         Note:
             Currently assumes we are computing with the MLH graph.
 
+        Args:
+            target_loc_id: Index of the target node in the graph of the given
+                input channel.
+            input_channel: The input channel whose graph the target node belongs to.
+
         Returns:
-            A dictionary containing the hypothesis to test, the target location and
-            surface normal of the target point on the object.
+            A dictionary containing the hypothesis to test, the target location,
+            surface normal of the target point on the object, and input channel.
         """
         mlh = self.parent_lm._get_current_mlh()
         mlh_id = mlh["graph_id"]
 
         target_object = self.parent_lm.get_graph(mlh_id)
         sensor_channel_name = self.parent_lm.buffer.get_first_sensory_input_channel()
-        target_graph = target_object[sensor_channel_name]
+        target_graph = target_object[input_channel]
         target_loc = target_graph.pos[target_loc_id]
-        target_surface_normal = target_graph.get_values_for_feature("pose_vectors")[
-            target_loc_id, :3
-        ]
+
+        if input_channel == sensor_channel_name:
+            surface_normal_mapping = target_graph.feature_mapping["pose_vectors"]
+            target_surface_normal = target_graph.x[
+                target_loc_id,
+                surface_normal_mapping[0] : surface_normal_mapping[0] + 3,
+            ]
+        else:
+            # The pose vectors stored on nodes of an LM input channel describe the
+            # child object's pose, not the surface of the parent object, so we
+            # retrieve the surface normal from the nearest node in the sensory
+            # channel's graph instead.
+            sensor_graph = target_object[sensor_channel_name]
+            nearest_sensor_node = sensor_graph.find_nearest_neighbors(
+                np.atleast_2d(np.asarray(target_loc)),
+                num_neighbors=1,
+                return_distance=False,
+            )[0]
+            surface_normal_mapping = sensor_graph.feature_mapping["pose_vectors"]
+            target_surface_normal = sensor_graph.x[
+                nearest_sensor_node,
+                surface_normal_mapping[0] : surface_normal_mapping[0] + 3,
+            ]
 
         return {
             "hypothesis_to_test": mlh,
             "target_loc": target_loc,
             "target_surface_normal": target_surface_normal,
+            "input_channel": input_channel,
         }
 
     def _compute_goal_for_target_loc(
@@ -724,7 +1722,11 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
         """Specify a Goal for the motor-actuator.
 
         Based on a target location (in object-centric coordinates) and the associated
-        surface normal of that location, specify a Goal.
+        surface normal of that location, specify a Goal: the target location on the
+        object's surface, and the surface normal there, both in body-centric
+        coordinates. It is up to the motor system to position the sensors associated
+        with the motor-actuator so that they observe the target location, e.g. by
+        looking down the surface normal from some distance.
 
         Args:
             observations: The current observations, which should include the sensory
@@ -760,6 +1762,9 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
         # 'matching_step_when_output_goal_set' should be updated at the next step.
         # We initialize them as `None` to indicate that no valid values have been set.
         info = {
+            "model_frame_target_loc": np.array(target_info["target_loc"]),
+            "model_frame_graph_id": target_info["hypothesis_to_test"]["graph_id"],
+            "model_frame_input_channel": target_info.get("input_channel"),
             "hypothesis_to_test": target_info["hypothesis_to_test"],
             "achieved": None,
             "matching_step_when_output_goal_set": None,
@@ -782,159 +1787,16 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
             info=info,
         )
 
-    def _check_need_new_output_goal(
-        self, ctx: RuntimeContext, output_goal_achieved
-    ) -> bool:
-        """Determine whether the GSG should generate a new output Goal.
-
-        Unlike the base version, success in achieving the Goal is not an
-        indication to need a new goal, because we should now be exploring a new
-        part of the hypothesis-space, and so want to stay there for some time.
-
-        Returns:
-            Whether the GSG should generate a new output Goal.
-        """
-        if output_goal_achieved:
-            return False
-
-        return self._check_conditions_for_hypothesis_test(ctx)
-
     def _check_keep_current_output_goal(self) -> bool:
         """Determine whether the GSG should keep the current Goal.
 
-        Hypothesis-testing actions should be executed as one-off attempts, lest we get
+        Jumps to a target location should be executed as one-off attempts, lest we get
         stuck in a loop of trying to achieve the same goal that is impossible (e.g.
         due to collision with objects).
 
         Returns:
             Whether the GSG should keep the current Goal. Always returns False.
         """
-        return False
-
-    def _check_conditions_for_hypothesis_test(self, ctx: RuntimeContext):
-        """Check if good chance to discriminate between conflicting object IDs or poses.
-
-        Evaluates possible conditions for performing a hypothesis-guided action for
-        pose and object ID determination, i.e. determines whether there is a good chance
-        of discriminating between conflicting object IDs or poses.
-
-        The schedule is designed to balance discriminating the pose and objects as
-        efficiently as possible; TODO M future work can use the schedule conditions as
-        primitives and use RL or evolutionary algorithms to optimize the relevant
-        parameters.
-
-        TODO M each of the below conditions could be their own method; could then pass
-        a set of keys which we iterate through, and thereby quickly test as a
-        hyper-parameter which of these are worth keeping, and which of these
-        we should get rid of.
-
-        Returns:
-            Whether there's a good chance to discriminate between conflicting object IDs
-            or poses.
-        """
-        num_elapsed_steps = self._get_num_steps_post_output_goal_generated()
-
-        self.focus_on_pose = False  # Default
-
-        if num_elapsed_steps <= self.min_post_goal_success_steps:
-            # Exceeding this threshold is necessary to consider a jump
-            return False
-
-        # === Collect additional information that will be used to check conditions
-        # for initializing a jump ===
-
-        top_id, second_id = self.parent_lm.get_top_two_mlh_ids()
-
-        # This happens when all hypothesis spaces are empty
-        if top_id is None and second_id is None:
-            return False
-
-        if second_id is None:
-            # If we only have one object with a single hypothesis, we should not
-            # attempt to generate a Goal.
-            if len(self.parent_lm._hypotheses[top_id].evidence) == 1:
-                return False
-
-            # If the LM's hypothesis space only contains one object, focus on pose.
-            self.focus_on_pose = True
-            return True
-
-        # Used to check if pose for top MLH has changed
-        top_mlh = self.parent_lm._get_current_mlh()
-
-        # If the MLH evidence is significantly above the second MLH (where "significant"
-        # is determined by x_percent_scale_factor below), then focus on discriminating
-        # its pose on some (random) occasions; always focus on pose if we've converged
-        # to one object
-        # TODO M update so that not accessing private methods here; part of 2nd phase
-        # of refactoring
-        pm_base_thresh = self.parent_lm._threshold_possible_matches()
-        pm_smaller_thresh = self.parent_lm._threshold_possible_matches(
-            x_percent_scale_factor=self.x_percent_scale_factor
-        )
-
-        if (len(pm_smaller_thresh) == 1 and (ctx.rng.uniform() <= 0.5)) or len(
-            pm_base_thresh
-        ) == 1:
-            # If we only have one object with a single hypothesis, we should not
-            # attempt to generate a Goal.
-            if len(self.parent_lm._hypotheses[top_id].evidence) == 1:
-                return False
-
-            # We always focus on pose if there is just 1 possible match - if we are part
-            # of the way towards being certain about the ID
-            # (len(pm_smaller_thresh) == 1), then we sometimes (hence the randomness)
-            # focus on pose.
-            logger.debug(
-                "Hypothesis jump indicated: One object more likely, focusing on pose"
-            )
-            self.focus_on_pose = True
-            return True
-
-        # If the identities or *order* (i.e. which one is most likely)
-        # of the top two MLH changes, perform a new jump test, as this
-        # is a reasonable heuristic for us having a new interesting
-        # place to test
-        # TODO when optimizing, consider using np.any rather than np.all, i.e. as long
-        # as there is any change in the top two MLH
-        if self.prev_top_mlhs is not None and np.all(
-            [
-                self.prev_top_mlhs[0]["graph_id"],
-                self.prev_top_mlhs[1]["graph_id"],
-            ]
-            != [top_id, second_id]
-        ):
-            logger.debug(
-                "Hypothesis jump indicated: change or shuffle in top-two MLH IDs"
-            )
-            return True
-
-        # If the most-likely pose of the top object has changed (e.g. we didn't find
-        # the mug handle following a previous jump, and have therefore eliminated a
-        # pose), then we are likely to gain new information by performing another jump
-        # TODO expand this to handle change in translationm/location pose as well
-        # TODO add a parameter that specifies the angle between the two poses above
-        # which we consider it a new pose (rather than it needing to be identical)
-        if self.prev_top_mlhs is not None and np.all(
-            top_mlh["rotation"].as_euler("xyz")
-            != self.prev_top_mlhs[0]["rotation"].as_euler("xyz")
-        ):
-            logger.debug(
-                "Hypothesis jump indicated: change in most-likely rotation of MLH"
-            )
-            return True
-
-        # Otherwise, if a sufficient number of steps have elapsed,
-        # still perform a jump; note however that this threshold exponentially
-        # increases, so that we avoid continuously returning to the same location
-        if num_elapsed_steps % (self.wait_factor * self.elapsed_steps_factor) == 0:
-            logger.debug(
-                "Hypothesis jump indicated: sufficient steps elapsed with no jump"
-            )
-
-            self.wait_factor *= self.wait_growth_multiplier
-            return True
-
         return False
 
     def _get_num_steps_post_output_goal_generated(self):
@@ -945,3 +1807,13 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
             an output Goal was generated.
         """
         return self.parent_lm.buffer.get_num_steps_post_output_goal_generated()
+
+    @staticmethod
+    def _get_feature_values(graph, feature) -> np.ndarray:
+        """Get the values of a feature for all nodes of a graph.
+
+        Returns:
+            Array of shape (num_nodes, feature_dim) of the feature's values.
+        """
+        feature_idx = graph.feature_mapping[feature]
+        return np.asarray(graph.x[:, feature_idx[0] : feature_idx[1]])

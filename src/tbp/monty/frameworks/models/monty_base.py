@@ -311,6 +311,30 @@ class MontyBase(Monty):
         regions.extend([lm.propose_region() for lm in self.learning_modules])
 
         self._goals = self._attention_system.step(self._goals, regions)
+        self._goals = self._prioritize_lm_goals(self._goals)
+
+    def _prioritize_lm_goals(self, goals: list[Goal]) -> list[Goal]:
+        """Keep only the LM goals of the first LM that proposed any.
+
+        LMs earlier in `learning_modules` take priority over later ones,
+        regardless of the confidence of their goals. SM goals are all kept, to
+        compete with the remaining LM goals on confidence.
+
+        Args:
+            goals: The goals that passed the attention system.
+
+        Returns:
+            The SM goals, plus the goals of the highest-priority LM among those
+            that proposed a goal.
+        """
+        lm_ids = [lm.learning_module_id for lm in self.learning_modules]
+        proposing_lm_ids = {g.sender_id for g in goals if g.sender_type == "GSG"}
+        if not proposing_lm_ids:
+            return goals
+        priority_lm_id = next(i for i in lm_ids if i in proposing_lm_ids)
+        return [
+            g for g in goals if g.sender_type != "GSG" or g.sender_id == priority_lm_id
+        ]
 
     def _step_motor_system(
         self,

@@ -16,7 +16,13 @@ learning_module_0:
   max_graph_size: 0.3
   num_model_voxels_per_dim: 100
   max_nodes_per_graph: 2000
-  gsg: null
+  # Goals of LMs earlier in the list take priority, so LM_0's goals are
+  # executed over LM_2's until LM_0 recognizes its object
+  gsg:
+    _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
+    goal_tolerances:
+      location: 0.015
+    elapsed_steps_trigger: 20
 
 learning_module_1:
   _target_: tbp.monty.frameworks.models.evidence_matching.learning_module.EvidenceGraphLM
@@ -58,6 +64,9 @@ learning_module_2:
     _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
     goal_tolerances:
       location: 0.015
-    elapsed_steps_factor: 10
-    min_post_goal_success_steps: 20
-    x_percent_scale_factor: 0.75
+    elapsed_steps_trigger: 20
+    salience_reduction: 1.0
+    salience_reduction_falloff: 0.0
+    salience_relaxation_steps: 0
+    # 1.0 to only test object IDs (e.g. logos) received from LM_0 and LM_1
+    object_id_channel_bias: 1.0

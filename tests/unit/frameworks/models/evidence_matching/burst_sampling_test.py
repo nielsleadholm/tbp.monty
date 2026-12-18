@@ -755,6 +755,107 @@ class BurstSamplingHypothesesUpdaterTest(TestCase):
         self.assertEqual(result.poses.shape[0], sample_count)
         self.assertEqual(result.poses.shape[1:], (3, 3))
 
+    def prior_evidence_updater(self, num_nodes) -> BurstSamplingHypothesesUpdater:
+        """An updater that samples every node, with no feature evidence, each step.
+
+        Returns:
+            The updater, with its displacer returning the hypotheses unchanged.
+        """
+        self.mock_graph_memory.get_input_channels_in_graph = Mock(
+            return_value=["patch"]
+        )
+        self.mock_graph_memory.get_feature_array = Mock(
+            return_value={"patch": np.zeros((num_nodes, 3))}
+        )
+        self.mock_graph_memory.get_locations_in_graph = Mock(
+            return_value=np.zeros((num_nodes, 3))
+        )
+        updater = BurstSamplingHypothesesUpdater(
+            feature_weights={},
+            graph_memory=self.mock_graph_memory,
+            max_match_distance=0,
+            tolerances={},
+            evidence_threshold_config="all",
+            features_for_matching_selector=Mock(
+                select=Mock(return_value={"patch": False})
+            ),
+            sampling_multiplier=1,
+            initial_possible_poses=[[0, 0, 0]],
+        )
+        updater._hypotheses_displacer = self.updater._hypotheses_displacer
+        updater.sampling_burst_steps = 5
+        return updater
+
+    def test_prior_evidence_is_added_to_the_first_hypotheses_of_its_graph(
+        self,
+    ) -> None:
+        updater = self.prior_evidence_updater(num_nodes=4)
+        updater.set_prior_evidence({"object1": 5.0})
+
+        first, _ = updater.update_evidence(
+            hypotheses=Hypotheses.empty(),
+            features={"patch": {"pose_fully_defined": True}},
+            graph_id="object1",
+            evidence_update_threshold=0,
+        )
+        other, _ = updater.update_evidence(
+            hypotheses=Hypotheses.empty(),
+            features={"patch": {"pose_fully_defined": True}},
+            graph_id="object2",
+            evidence_update_threshold=0,
+        )
+
+        np.testing.assert_array_equal(first.evidence, np.full(4, 5.0))
+        np.testing.assert_array_equal(other.evidence, np.zeros(4))
+
+    def test_prior_evidence_is_added_once_and_does_not_raise_the_slope(
+        self,
+    ) -> None:
+        updater = self.prior_evidence_updater(num_nodes=4)
+        updater.set_prior_evidence({"object1": 5.0})
+        features = {"patch": {"pose_fully_defined": True}}
+
+        first, _ = updater.update_evidence(
+            hypotheses=Hypotheses.empty(),
+            features=features,
+            graph_id="object1",
+            evidence_update_threshold=0,
+        )
+        second, _ = updater.update_evidence(
+            hypotheses=first,
+            features=features,
+            graph_id="object1",
+            evidence_update_threshold=0,
+        )
+
+        np.testing.assert_array_equal(
+            second.evidence,
+            np.concatenate([np.full(4, 5.0), np.zeros(4)]),
+            "Hypotheses sampled after the first ones do not receive the prior.",
+        )
+        slopes = updater.evidence_slope_trackers["object1"].calculate_slopes()
+        np.testing.assert_array_equal(
+            slopes[:4],
+            0.0,
+            "The tracker records the prior with the first evidence, so it is not "
+            "counted as a rise in evidence.",
+        )
+
+    def test_reset_clears_prior_evidence(self) -> None:
+        updater = self.prior_evidence_updater(num_nodes=4)
+        updater.set_prior_evidence({"object1": 5.0})
+        updater.reset()
+        updater.sampling_burst_steps = 5
+
+        first, _ = updater.update_evidence(
+            hypotheses=Hypotheses.empty(),
+            features={"patch": {"pose_fully_defined": True}},
+            graph_id="object1",
+            evidence_update_threshold=0,
+        )
+
+        np.testing.assert_array_equal(first.evidence, np.zeros(4))
+
     @given(
         num_hyps_per_node=st.integers(min_value=2, max_value=10),
         sampling_multiplier=st.floats(min_value=0.0, max_value=3.0),

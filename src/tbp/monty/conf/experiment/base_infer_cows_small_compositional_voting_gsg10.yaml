@@ -31,6 +31,6 @@ experiment:
       learning_modules:
         learning_module_8:
           gsg:
-            min_post_goal_success_steps: 10
+            elapsed_steps_trigger: 10
     logging:
       run_name: base_infer_cows_small_compositional_voting_gsg10
