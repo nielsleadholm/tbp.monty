@@ -1168,6 +1168,77 @@ class EvidenceGoalGeneratorTest(unittest.TestCase):
         self.assertEqual(goal.info["model_frame_input_channel"], SENSOR_CHANNEL)
         self.assertIsNone(goal.info["target_child_object_id"])
 
+    def test_min_steps_between_goals_delays_subsequent_but_not_first_goal(
+        self,
+    ) -> None:
+        self.gsg.min_steps_between_goals = 5
+        self.set_steps_since_goal(1)
+
+        # First goal is not delayed by min_steps_between_goals.
+        self.assertTrue(
+            self.gsg._check_need_new_output_goal(make_ctx(), output_goal_achieved=False)
+        )
+        self.gsg._generate_goal(make_ctx(), [self.sensor_percept])
+
+        # Even when MLH changes, a subsequent goal waits for the cooldown.
+        self.mlh = self.mlh_at_node(
+            4, rotation=Rotation.from_euler("xyz", [0, 0, 90], degrees=True)
+        )
+        self.set_steps_since_goal(4)
+        self.assertFalse(
+            self.gsg._check_need_new_output_goal(make_ctx(), output_goal_achieved=False)
+        )
+
+        self.set_steps_since_goal(5)
+        self.assertTrue(
+            self.gsg._check_need_new_output_goal(make_ctx(), output_goal_achieved=False)
+        )
+
+    def test_mlh_rotation_change_threshold_ignores_small_rotations(self) -> None:
+        self.gsg.mlh_rotation_change_threshold = 20.0
+        self.gsg._generate_goal(make_ctx(), [self.sensor_percept])
+        self.set_steps_since_goal(1)
+
+        self.mlh = self.mlh_at_node(
+            4, rotation=Rotation.from_euler("xyz", [0, 0, 10], degrees=True)
+        )
+        self.assertFalse(
+            self.gsg._check_need_new_output_goal(make_ctx(), output_goal_achieved=False)
+        )
+
+        self.mlh = self.mlh_at_node(
+            4, rotation=Rotation.from_euler("xyz", [0, 0, 30], degrees=True)
+        )
+        self.assertTrue(
+            self.gsg._check_need_new_output_goal(make_ctx(), output_goal_achieved=False)
+        )
+
+    def test_normalize_channel_salience_gives_small_channel_equal_share(self) -> None:
+        # learning_module_0 has 35 nodes, learning_module_1 has 10 nodes; with
+        # object_id_channel_bias=1.0 and normalize_channel_salience=True, both
+        # object-ID channels have equal mean salience and ~50/50 sampling share.
+        self.gsg.object_id_channel_bias = 1.0
+        self.gsg.normalize_channel_salience = True
+
+        counts = self.sample_targets(num_samples=2000)
+        lm0_share = (
+            sum(c for (ch, _), c in counts.items() if ch == "learning_module_0") / 2000
+        )
+        lm1_share = (
+            sum(c for (ch, _), c in counts.items() if ch == "learning_module_1") / 2000
+        )
+
+        self.assertAlmostEqual(lm0_share, 0.5, delta=0.06)
+        self.assertAlmostEqual(lm1_share, 0.5, delta=0.06)
+
+    def test_rejects_invalid_cooldown_and_rotation_threshold(self) -> None:
+        with self.assertRaises(ValueError):
+            EvidenceGoalGenerator(min_steps_between_goals=-1)
+        with self.assertRaises(ValueError):
+            EvidenceGoalGenerator(mlh_rotation_change_threshold=-1.0)
+        with self.assertRaises(ValueError):
+            EvidenceGoalGenerator(mlh_rotation_change_threshold=181.0)
+
 
 SURFACE_SPACING = 0.002
 

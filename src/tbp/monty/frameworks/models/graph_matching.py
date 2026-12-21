@@ -57,6 +57,7 @@ class MontyForGraphMatching(MontyBase):
         *args,
         lm_inner_loop: bool = True,
         lm_inner_loop_update_terminal_states: bool = True,
+        lm_inner_loop_defer_gsg: bool = True,
         **kwargs,
     ):
         """Initialize and reset LM.
@@ -76,11 +77,17 @@ class MontyForGraphMatching(MontyBase):
                 collecting outputs for the sharing step (matching steps only), so
                 that those outputs are gated by this step's terminal state rather
                 than the previous step's. Only used with the inner loop.
+            lm_inner_loop_defer_gsg: If True (default), defer stepping the GSG of LMs
+                that receive LM inputs until the sharing step finishes (matching steps
+                only), so each LM's GSG runs once per Monty step on its complete input
+                set instead of being stepped twice and overwriting inner-step-1 goals.
+                Only used with the inner loop.
             **kwargs: Keyword arguments passed to `MontyBase`.
         """
         super().__init__(*args, **kwargs)
         self.lm_inner_loop = lm_inner_loop
         self.lm_inner_loop_update_terminal_states = lm_inner_loop_update_terminal_states
+        self.lm_inner_loop_defer_gsg = lm_inner_loop_defer_gsg
 
     def fixme_set_ground_truth(
         self,
@@ -190,11 +197,27 @@ class MontyForGraphMatching(MontyBase):
 
         # Inner loop. First inner step: every LM processes its direct sensory input
         # only. Outputs LMs produced on the previous Monty step are not used.
+        defer_gsg = self.lm_inner_loop_defer_gsg and self.step_type == "matching_step"
+        receivers = (
+            {i for i, row in enumerate(self.lm_to_lm_matrix or []) if row}
+            if defer_gsg
+            else set()
+        )
+        deferred_gsg_inputs: dict[int, list[Message]] = {}
         for i in range(len(self.learning_modules)):
             sensory_inputs = self._combine_inputs(
                 [self.sensor_module_outputs[j] for j in self.sm_to_lm_matrix[i]], []
             )
-            self._step_learning_module(ctx, i, sensory_inputs)
+            skip_gsg = i in receivers
+            self._step_learning_module(ctx, i, sensory_inputs, step_gsg=not skip_gsg)
+            if (
+                skip_gsg
+                and sensory_inputs
+                and not is_location_only_step(sensory_inputs)
+            ):
+                deferred_gsg_inputs[i] = [
+                    p for p in sensory_inputs if p.process_features_in_lm
+                ]
 
         # Sharing step: LMs receive the outputs other LMs just produced, together
         # with the same sensory input (which provides the location).
@@ -215,8 +238,16 @@ class MontyForGraphMatching(MontyBase):
             inputs = self._collect_inputs_to_lm(i)
             has_lm_input = any(msg.sender_type == "LM" for msg in inputs)
             if not has_lm_input or is_location_only_step(inputs):
+                lm = self.learning_modules[i]
+                if i in deferred_gsg_inputs and lm.gsg is not None:
+                    lm.gsg.step(ctx, deferred_gsg_inputs[i])
                 continue
-            lm_step_method = getattr(self.learning_modules[i], self.step_type)
+            lm = self.learning_modules[i]
+            if i in deferred_gsg_inputs and lm.buffer.input_percepts:
+                # Replace inner-step-1 percept so get_previous_input_percepts
+                # still refers to the previous Monty step for goal checks.
+                lm.buffer.input_percepts.pop()
+            lm_step_method = getattr(lm, self.step_type)
             assert callable(lm_step_method), f"{lm_step_method} must be callable"
             lm_step_method(ctx, inputs)
 
@@ -231,7 +262,12 @@ class MontyForGraphMatching(MontyBase):
         return sorted({j for row in self.lm_to_lm_matrix for j in row})
 
     def _step_learning_module(
-        self, ctx: RuntimeContext, lm_index: int, sensory_inputs: list[Message]
+        self,
+        ctx: RuntimeContext,
+        lm_index: int,
+        sensory_inputs: list[Message],
+        *,
+        step_gsg: bool = True,
     ) -> None:
         """Step learning module `lm_index` on the given inputs and update its stats.
 
@@ -239,6 +275,7 @@ class MontyForGraphMatching(MontyBase):
             ctx: The runtime context.
             lm_index: Index of the learning module to step.
             sensory_inputs: The LM's inputs; if empty, the LM is not stepped.
+            step_gsg: Whether to step the LM's GSG during a matching step.
         """
         lm = self.learning_modules[lm_index]
         # If LM has any inputs, take a step
@@ -252,7 +289,10 @@ class MontyForGraphMatching(MontyBase):
                 )
             lm_step_method = getattr(lm, self.step_type)
             assert callable(lm_step_method), f"{lm_step_method} must be callable"
-            lm_step_method(ctx, sensory_inputs)
+            if self.step_type == "matching_step" and not step_gsg:
+                lm_step_method(ctx, sensory_inputs, step_gsg=False)
+            else:
+                lm_step_method(ctx, sensory_inputs)
             if self.step_type == "matching_step":
                 logger.debug(f"Stepping learning module {lm_index}")
 
@@ -548,6 +588,8 @@ class GraphLM(LearningModule):
         self,
         ctx: RuntimeContext,
         percepts: Sequence[Message],
+        *,
+        step_gsg: bool = True,
     ) -> None:
         """Update the possible matches given an observation."""
         if is_location_only_step(percepts):
@@ -572,7 +614,7 @@ class GraphLM(LearningModule):
         if len(self.get_possible_matches()) == 0:
             self.set_individual_ts(terminal_state="no_match")
 
-        if self.gsg is not None:
+        if step_gsg and self.gsg is not None:
             self.gsg.step(ctx, feature_percepts)
 
         stats = self.collect_stats_to_save()

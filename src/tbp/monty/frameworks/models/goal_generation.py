@@ -613,6 +613,9 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
         salience_reduction_falloff=0.5,
         salience_relaxation_steps=50,
         object_id_channel_bias=0.0,
+        min_steps_between_goals: int = 0,
+        mlh_rotation_change_threshold: float = 0.0,
+        normalize_channel_salience: bool = False,
         **kwargs,
     ) -> None:
         """Initialize the GSG.
@@ -667,6 +670,20 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
                 only from the object-ID channels (no Goal is generated once none of
                 their nodes has any salience). No effect on a graph without
                 object-ID channels. Defaults to 0.
+            min_steps_between_goals: Minimum number of LM steps that must elapse
+                after a Goal before another Goal can be generated (including on MLH
+                change), giving the sensor time to dwell locally. Does not delay the
+                first Goal of an episode. Defaults to 0.
+            mlh_rotation_change_threshold: Minimum angular change (in degrees) of
+                the MLH rotation since the last Goal for the MLH to count as changed
+                when its graph ID is unchanged. 0 uses exact matrix equality
+                (`np.allclose`). Defaults to 0.0.
+            normalize_channel_salience: If True, sample the target channel in
+                proportion to each channel's mean (weighted) salience rather than its
+                total summed salience, so channels with fewer nodes (e.g. a small
+                logo channel) are not drowned out by larger channels; then sample a
+                node within the chosen channel proportional to its salience.
+                Defaults to False.
             **kwargs: Additional keyword arguments.
 
         Raises:
@@ -681,6 +698,9 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
         self.salience_reduction_falloff = salience_reduction_falloff
         self.model_salience = ModelSalience(salience_relaxation_steps)
         self.object_id_channel_bias = object_id_channel_bias
+        self.min_steps_between_goals = min_steps_between_goals
+        self.mlh_rotation_change_threshold = mlh_rotation_change_threshold
+        self.normalize_channel_salience = normalize_channel_salience
 
         if num_propagation_neighbors <= 0:
             raise ValueError("num_propagation_neighbors must be positive")
@@ -696,6 +716,10 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
             raise ValueError("salience_reduction_falloff must be in [0, 1]")
         if object_id_channel_bias > 1 or object_id_channel_bias < 0:
             raise ValueError("object_id_channel_bias must be in [0, 1]")
+        if min_steps_between_goals < 0:
+            raise ValueError("min_steps_between_goals must be positive or 0")
+        if mlh_rotation_change_threshold < 0 or mlh_rotation_change_threshold > 180:
+            raise ValueError("mlh_rotation_change_threshold must be in [0, 180]")
 
     # ======================= Public ==========================
 
@@ -845,16 +869,33 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
                 else s * (1 - self.object_id_channel_bias)
                 for channel, s in zip(channels, salience, strict=True)
             ]
-        weights = np.concatenate(salience) if salience else np.empty(0)
-        total = weights.sum()
-        if total <= 0:
-            return None
+        if self.normalize_channel_salience:
+            channel_weights = np.array(
+                [float(s.mean()) if len(s) > 0 else 0.0 for s in salience],
+                dtype=float,
+            )
+            total_channel_weight = channel_weights.sum()
+            if total_channel_weight <= 0:
+                return None
+            index = int(
+                ctx.rng.choice(len(channels), p=channel_weights / total_channel_weight)
+            )
+            channel, graph = channels[index], graphs[index]
+            node_weights = salience[index]
+            node_id = int(
+                ctx.rng.choice(len(node_weights), p=node_weights / node_weights.sum())
+            )
+        else:
+            weights = np.concatenate(salience) if salience else np.empty(0)
+            total = weights.sum()
+            if total <= 0:
+                return None
 
-        sample = int(ctx.rng.choice(len(weights), p=weights / total))
-        first_node = np.cumsum([0] + [len(s) for s in salience])
-        index = int(np.searchsorted(first_node, sample, side="right") - 1)
-        channel, graph = channels[index], graphs[index]
-        node_id = sample - int(first_node[index])
+            sample = int(ctx.rng.choice(len(weights), p=weights / total))
+            first_node = np.cumsum([0] + [len(s) for s in salience])
+            index = int(np.searchsorted(first_node, sample, side="right") - 1)
+            channel, graph = channels[index], graphs[index]
+            node_id = sample - int(first_node[index])
         object_id = None
         if channel in object_id_channels:
             object_id = int(self._get_feature_values(graph, "object_id")[node_id, 0])
@@ -1581,11 +1622,17 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
             )
             return False
 
+        num_elapsed_steps = self._get_num_steps_post_output_goal_generated()
+        if (
+            self._prev_goal_mlh is not None
+            and num_elapsed_steps < self.min_steps_between_goals
+        ):
+            return False
+
         if self._mlh_changed_since_last_goal():
             logger.debug("Child objects goal indicated: MLH changed")
             return True
 
-        num_elapsed_steps = self._get_num_steps_post_output_goal_generated()
         if num_elapsed_steps % self.elapsed_steps_trigger == 0:
             logger.debug("Child objects goal indicated: sufficient steps elapsed")
             return True
@@ -1603,8 +1650,13 @@ class EvidenceGoalGenerator(GraphGoalGenerator):
         mlh = self.parent_lm._get_current_mlh()
         if mlh["graph_id"] != self._prev_goal_mlh["graph_id"]:
             return True
-        return not np.allclose(
-            mlh["rotation"].as_matrix(), self._prev_goal_mlh["rotation"].as_matrix()
+        if self.mlh_rotation_change_threshold <= 0:
+            return not np.allclose(
+                mlh["rotation"].as_matrix(), self._prev_goal_mlh["rotation"].as_matrix()
+            )
+        delta_rot = mlh["rotation"] * self._prev_goal_mlh["rotation"].inv()
+        return float(np.degrees(delta_rot.magnitude())) > (
+            self.mlh_rotation_change_threshold
         )
 
     # ------------------ Getters & Setters ---------------------

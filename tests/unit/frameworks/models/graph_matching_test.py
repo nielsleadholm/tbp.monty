@@ -15,7 +15,12 @@ import numpy as np
 from hypothesis import given
 
 from tbp.monty.cmp import AttentionRegion, Goal
-from tbp.monty.frameworks.models.graph_matching import GraphLM, GraphMemory
+from tbp.monty.frameworks.agents import AgentID
+from tbp.monty.frameworks.models.graph_matching import (
+    GraphLM,
+    GraphMemory,
+    MontyForGraphMatching,
+)
 from tests.strategies.arrays import float64_array
 from tests.strategies.cmp import goals
 
@@ -191,3 +196,85 @@ class GraphMemoryUpdateMemoryTest(unittest.TestCase):
             sentinel.input_channel,
         )
         gm._extend_graph.assert_not_called()
+
+
+class MontyForGraphMatchingInnerLoopDeferGSGTest(unittest.TestCase):
+    def _make_monty(
+        self, *, lm_passes_message: bool, defer_gsg: bool = True
+    ) -> tuple[MontyForGraphMatching, MagicMock, MagicMock]:
+        sm0 = MagicMock(sensor_module_id="sm0")
+        sm1 = MagicMock(sensor_module_id="sm1")
+        lm0 = MagicMock(learning_module_id="lm0")
+        lm1 = MagicMock(learning_module_id="lm1")
+        lm1.buffer.input_percepts = ["prev_step_percepts"]
+
+        def lm1_matching_step(_ctx, percepts, *, step_gsg: bool = True) -> None:
+            lm1.buffer.input_percepts.append(percepts)
+            if step_gsg:
+                lm1.gsg.step(_ctx, [p for p in percepts if p.process_features_in_lm])
+
+        lm1.matching_step.side_effect = lm1_matching_step
+
+        lm0.get_output.return_value = MagicMock(
+            sender_type="LM",
+            pass_message=lm_passes_message,
+            process_features_in_lm=True,
+        )
+        lm1.get_output.return_value = MagicMock(
+            sender_type="LM", pass_message=False, process_features_in_lm=True
+        )
+
+        monty = MontyForGraphMatching(
+            sensor_modules=[sm0, sm1],
+            learning_modules=[lm0, lm1],
+            motor_system=MagicMock(),
+            sm_to_agent_dict={
+                "sm0": AgentID("agent_id_0"),
+                "sm1": AgentID("agent_id_0"),
+            },
+            sm_to_lm_matrix=[[0], [1]],
+            lm_to_lm_matrix=[[], [0]],
+            lm_to_lm_vote_matrix=None,
+            lm_inner_loop=True,
+            lm_inner_loop_defer_gsg=defer_gsg,
+        )
+        monty.sensor_module_outputs = [
+            MagicMock(
+                sender_id="sm0",
+                sender_type="SM",
+                pass_message=True,
+                process_features_in_lm=True,
+            ),
+            MagicMock(
+                sender_id="sm1",
+                sender_type="SM",
+                pass_message=True,
+                process_features_in_lm=True,
+            ),
+        ]
+        return monty, lm0, lm1
+
+    def test_steps_receiver_gsg_once_on_sharing_step_and_preserves_prev_percepts(
+        self,
+    ) -> None:
+        monty, _, lm1 = self._make_monty(lm_passes_message=True, defer_gsg=True)
+        ctx = MagicMock()
+
+        monty._step_learning_modules(ctx)
+
+        lm1.gsg.step.assert_called_once()
+        gsg_inputs = lm1.gsg.step.call_args.args[1]
+        self.assertEqual(len(gsg_inputs), 2)
+        self.assertEqual(len(lm1.buffer.input_percepts), 2)
+        self.assertEqual(lm1.buffer.input_percepts[0], "prev_step_percepts")
+
+    def test_steps_receiver_gsg_once_when_no_lm_input_passes(self) -> None:
+        monty, _, lm1 = self._make_monty(lm_passes_message=False, defer_gsg=True)
+        ctx = MagicMock()
+
+        monty._step_learning_modules(ctx)
+
+        lm1.gsg.step.assert_called_once()
+        gsg_inputs = lm1.gsg.step.call_args.args[1]
+        self.assertEqual(len(gsg_inputs), 1)
+        self.assertEqual(len(lm1.buffer.input_percepts), 2)

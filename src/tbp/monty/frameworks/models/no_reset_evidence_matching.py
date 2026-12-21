@@ -240,6 +240,8 @@ class NoResetEvidenceGraphLM(TheoreticalLimitLMLoggingMixin, EvidenceGraphLM):
         self,
         ctx: RuntimeContext,
         percepts: Sequence[Message],
+        *,
+        step_gsg: bool = True,
     ) -> None:
         """Update the possible matches given an observation."""
         if is_location_only_step(percepts):
@@ -265,7 +267,7 @@ class NoResetEvidenceGraphLM(TheoreticalLimitLMLoggingMixin, EvidenceGraphLM):
         if len(self.get_possible_matches()) == 0:
             self.set_individual_ts(terminal_state="no_match")
 
-        if self.gsg is not None:
+        if step_gsg and self.gsg is not None:
             self.gsg.step(ctx, feature_percepts)
 
         stats = self.collect_stats_to_save()
