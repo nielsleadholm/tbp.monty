@@ -148,6 +148,7 @@ def _plot_accuracy_panel(
         color=TBP_PINK,
         edgecolor="#222222",
         linewidth=0.8,
+        alpha=0.5,
         label="Control (no null obs)",
         zorder=3,
     )
@@ -155,9 +156,10 @@ def _plot_accuracy_panel(
         x + width / 2,
         [v[0] for v in null_vals],
         width,
-        color=TBP_GREEN,
+        color=TBP_BLUE,
         edgecolor="#222222",
         linewidth=0.8,
+        alpha=0.5,
         label="With Null Observations",
         zorder=3,
     )
@@ -216,14 +218,14 @@ def _plot_evidence_panel(
                 ax.axvspan(
                     ns - 0.4,
                     ns + 0.4,
-                    color=TBP_PURPLE,
-                    alpha=0.22,
+                    color="black",
+                    alpha=0.1,
                     label="Null observation step" if k == 0 else None,
                     zorder=1,
                 )
                 ax.axvline(
                     ns,
-                    color=TBP_PURPLE,
+                    color="black",
                     linestyle=":",
                     linewidth=1.3,
                     alpha=0.85,
@@ -279,28 +281,6 @@ def _plot_evidence_panel(
 
     gap_win = float(ev_bar[-1] - ev_i[-1])
     mid_y = 0.5 * (float(ev_bar[-1]) + float(ev_i[-1]))
-    final_ok = ep_data["mlh_end"] == OBJ_BAR
-    badge_color = TBP_GREEN if final_ok else TBP_PINK
-    outcome_txt = "Correct (vertical bar)" if final_ok else 'Confused ("i")'
-    ax.text(
-        0.98,
-        0.06,
-        f"Outcome: {outcome_txt}\nStep {n - 1} gap: {gap_win:+.2f}",
-        transform=ax.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=8.3,
-        fontweight="bold",
-        color=badge_color,
-        bbox={
-            "boxstyle": "round,pad=0.35",
-            "facecolor": "white",
-            "edgecolor": badge_color,
-            "linewidth": 1.1,
-            "alpha": 0.94,
-        },
-        zorder=6,
-    )
     if show_null_bands and gap_win > 1.0:
         ax.annotate(
             "",
@@ -394,7 +374,7 @@ def make_figure(
 
         _plot_evidence_panel(
             axes[row, 1],
-            f"{agent_label}: Control (No Null Obs)\nvertical bar, rot={rot_str}",
+            f"{agent_label}: Control (No AAP)\nvertical bar, rot={rot_str}",
             ctrl_ep,
             max_step=max_step,
             y_max=y_max,
@@ -402,20 +382,13 @@ def make_figure(
         )
         _plot_evidence_panel(
             axes[row, 2],
-            f"{agent_label}: With Null Observations\nvertical bar, rot={rot_str}",
+            f"{agent_label}: With AAP\nvertical bar, rot={rot_str}",
             null_ep,
             max_step=max_step,
             y_max=y_max,
             show_null_bands=True,
         )
 
-    fig.suptitle(
-        'Top-Down Null Observations Disambiguate "vertical bar" vs. "i"\n'
-        "MLH Classification Accuracy (14 Rotations) & Step-by-Step Evidence Divergence",
-        fontsize=13.5,
-        fontweight="bold",
-        y=0.99,
-    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, bbox_inches="tight", facecolor="white")
     plt.close(fig)
