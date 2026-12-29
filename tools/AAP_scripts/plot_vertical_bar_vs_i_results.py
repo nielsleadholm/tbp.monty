@@ -124,9 +124,17 @@ def _style_axes(ax: plt.Axes) -> None:
     """Apply clean publication styling to an axis."""
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#333333")
-    ax.spines["bottom"].set_color("#333333")
-    ax.tick_params(colors="#222222", labelsize=9.5)
+    ax.spines["left"].set_color("#000000")
+    ax.spines["bottom"].set_color("#000000")
+    ax.spines["left"].set_linewidth(1.5)
+    ax.spines["bottom"].set_linewidth(1.5)
+    ax.tick_params(
+        colors="#000000",
+        labelsize=10,
+        width=1.5,
+        length=4.5,
+        direction="out",
+    )
 
 
 def _plot_accuracy_panel(
@@ -148,8 +156,7 @@ def _plot_accuracy_panel(
         [v[0] for v in ctrl_vals],
         width,
         color=TBP_PINK,
-        edgecolor="#222222",
-        linewidth=0.8,
+        edgecolor="none",
         alpha=0.75,
         label="Control (no AAP)",
         zorder=3,
@@ -159,26 +166,25 @@ def _plot_accuracy_panel(
         [v[0] for v in aap_vals],
         width,
         color=TBP_BLUE,
-        edgecolor="#222222",
-        linewidth=0.8,
+        edgecolor="none",
         alpha=0.75,
         label="With Absent Attended Percepts",
         zorder=3,
     )
 
     ax.set_xticks(x)
-    ax.set_xticklabels(
-        [DISPLAY_NAMES[o] for o in objs], fontsize=10.5, fontweight="bold"
-    )
+    ax.set_xticklabels([DISPLAY_NAMES[o] for o in objs], fontsize=11)
     ax.set_ylim(0, 142)
     ax.set_yticks([0, 25, 50, 75, 100])
-    ax.set_ylabel("MLH Accuracy (%)", fontsize=10, fontweight="bold")
-    ax.set_title(f"{agent_label}: Accuracy", fontsize=11, fontweight="bold", pad=8)
+    ax.set_ylabel("MLH Accuracy (%)", fontsize=11.5)
+    ax.set_title(f"{agent_label}: Accuracy", fontsize=12, pad=8)
     ax.legend(
         loc="upper center",
         ncol=1,
-        fontsize=8.3,
+        fontsize=9,
         frameon=True,
+        facecolor="white",
+        edgecolor="#cccccc",
         framealpha=0.95,
     )
     _style_axes(ax)
@@ -268,10 +274,17 @@ def _plot_evidence_panel(
 
     ax.set_xlim(-0.5, max_step + 1.0)
     ax.set_ylim(0, y_max)
-    ax.set_xlabel("Matching Step", fontsize=10, fontweight="bold")
-    ax.set_ylabel("Max (MLH) Evidence", fontsize=10, fontweight="bold")
-    ax.set_title(title, fontsize=10.5, fontweight="bold", pad=8)
-    ax.legend(loc="upper left", fontsize=8.3, frameon=True, framealpha=0.95)
+    ax.set_xlabel("Matching Step", fontsize=11.5)
+    ax.set_ylabel("Max (MLH) Evidence", fontsize=11.5)
+    ax.set_title(title, fontsize=11.5, pad=8)
+    ax.legend(
+        loc="upper left",
+        fontsize=9,
+        frameon=True,
+        facecolor="white",
+        edgecolor="#cccccc",
+        framealpha=0.95,
+    )
     _style_axes(ax)
 
 
@@ -284,6 +297,9 @@ def make_figure(
     max_step: int = 30,
 ) -> None:
     """Build and save the 2x3 composite figure for "ı" bar vs. 'i'."""
+    plt.rcParams["font.family"] = "sans-serif"
+    plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
+
     fig, axes = plt.subplots(
         2,
         3,
