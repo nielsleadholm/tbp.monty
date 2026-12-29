@@ -11,14 +11,14 @@
 Creates a single composite figure combining:
   - MLH classification accuracy (ignoring early convergence / timeout status)
   - Paired step-by-step max (MLH) evidence trajectories for Control vs.
-    With Null Observations on the same ``b_vertical_bar`` episode
+    With Absent Attended Percept (AAP) on the same ``b_vertical_bar`` episode
 
 Uses the official TBP Scientific Notation color palette:
   - Blue   (#00a0df): vertical bar evidence curve
   - Gold   (#ffbe31): 'i' evidence curve
-  - Purple (#5d11bf): top-down null observation steps
-  - Green  (#008e42): With Null Observations accuracy bars
-  - Pink   (#f737bd): Control (no null observations) accuracy bars
+  - Purple (#5d11bf): top-down Absent Attended Percept (AAP) steps
+  - Green  (#008e42): With Absent Attended Percept accuracy bars
+  - Pink   (#f737bd): Control (no AAP) accuracy bars
 
 Usage:
     python tools/AAP_scripts/plot_vertical_bar_vs_i_results.py
@@ -37,13 +37,13 @@ import numpy as np
 # Official TBP Scientific Notation Palette
 TBP_BLUE = "#00a0df"  # General A / sensory feedforward -> vertical bar
 TBP_PINK = "#f737bd"  # General B / motor-goal signals  -> Control condition
-TBP_PURPLE = "#5d11bf"  # General C / top-down feedback -> Null observation step
-TBP_GREEN = "#008e42"  # Voting                         -> With Null Obs condition
+TBP_PURPLE = "#5d11bf"  # General C / top-down feedback -> AAP step
+TBP_GREEN = "#008e42"  # Voting                         -> With AAP condition
 TBP_GOLD = "#ffbe31"  # Sensory-pose transforms         -> 'i' (with dot)
 
 OBJ_I = "a_letter_i"
 OBJ_BAR = "b_vertical_bar"
-DISPLAY_NAMES = {OBJ_I: '"i"', OBJ_BAR: "vertical bar"}
+DISPLAY_NAMES = {OBJ_I: '"i"', OBJ_BAR: '"ı" bar'}
 
 
 def _load_run_data(json_path: Path, episode_id: int) -> tuple[dict, dict]:
@@ -95,16 +95,18 @@ def _load_run_data(json_path: Path, episode_id: int) -> tuple[dict, dict]:
                     ],
                     dtype=np.float64,
                 )
-                null_steps = [
+                aap_steps = [
                     idx
-                    for idx, flag in enumerate(lm.get("absent_attended_percept_steps", lm.get("null_observation_steps", [])))
+                    for idx, flag in enumerate(
+                        lm.get("absent_attended_percept_steps", [])
+                    )
                     if flag
                 ]
                 ep_data = {
                     "episode_id": eid,
                     "ev_bar": ev_bar,
                     "ev_i": ev_i,
-                    "null_steps": null_steps,
+                    "aap_steps": aap_steps,
                     "mlh_end": mlh_end,
                     "euler_rotation": ep["target"]["primary_target_rotation_euler"],
                 }
@@ -131,12 +133,12 @@ def _plot_accuracy_panel(
     ax: plt.Axes,
     agent_label: str,
     ctrl_acc: dict[str, tuple[float, int, int]],
-    null_acc: dict[str, tuple[float, int, int]],
+    aap_acc: dict[str, tuple[float, int, int]],
 ) -> None:
-    """Render MLH accuracy bar chart for 'i' and vertical bar."""
+    """Render MLH accuracy bar chart for 'i' and "ı" bar."""
     objs = [OBJ_I, OBJ_BAR]
     ctrl_vals = [ctrl_acc[o] for o in objs]
-    null_vals = [null_acc[o] for o in objs]
+    aap_vals = [aap_acc[o] for o in objs]
 
     x = np.arange(len(objs))
     width = 0.34
@@ -154,7 +156,7 @@ def _plot_accuracy_panel(
     )
     ax.bar(
         x + width / 2,
-        [v[0] for v in null_vals],
+        [v[0] for v in aap_vals],
         width,
         color=TBP_BLUE,
         edgecolor="#222222",
@@ -189,27 +191,27 @@ def _plot_evidence_panel(
     *,
     max_step: int,
     y_max: float,
-    show_null_bands: bool,
+    show_aap_bands: bool,
 ) -> None:
-    """Render step-by-step max (MLH) evidence trajectory for vertical bar vs 'i'."""
+    """Render step-by-step max (MLH) evidence trajectory for "ı" bar vs 'i'."""
     n = min(max_step + 1, len(ep_data["ev_bar"]))
     steps = np.arange(n)
     ev_bar = ep_data["ev_bar"][:n]
     ev_i = ep_data["ev_i"][:n]
 
-    if show_null_bands:
-        for k, ns in enumerate(ep_data["null_steps"]):
-            if ns < n:
+    if show_aap_bands:
+        for k, aap_step in enumerate(ep_data["aap_steps"]):
+            if aap_step < n:
                 ax.axvspan(
-                    ns - 0.4,
-                    ns + 0.4,
+                    aap_step - 0.4,
+                    aap_step + 0.4,
                     color="black",
                     alpha=0.1,
-                    label="Null observation step" if k == 0 else None,
+                    label="Absent Attended Percept step" if k == 0 else None,
                     zorder=1,
                 )
                 ax.axvline(
-                    ns,
+                    aap_step,
                     color="black",
                     linestyle=":",
                     linewidth=1.3,
@@ -247,7 +249,7 @@ def _plot_evidence_panel(
         markersize=4.2,
         markeredgecolor="white",
         markeredgewidth=0.5,
-        label="vertical bar (ground truth)",
+        label='"ı" bar (ground truth)',
         zorder=4,
     )
     ax.plot(
@@ -281,7 +283,7 @@ def make_figure(
     surf_episode: int = 98,
     max_step: int = 30,
 ) -> None:
-    """Build and save the 2x3 composite figure for vertical bar vs. 'i'."""
+    """Build and save the 2x3 composite figure for "ı" bar vs. 'i'."""
     fig, axes = plt.subplots(
         2,
         3,
@@ -311,24 +313,24 @@ def make_figure(
         ),
     ]
 
-    for row, agent_label, null_run, ctrl_run, ep_id in row_specs:
+    for row, agent_label, aap_run, ctrl_run, ep_id in row_specs:
         ctrl_acc, ctrl_ep = _load_run_data(
             logs_dir / ctrl_run / "detailed_run_stats.json", ep_id
         )
-        null_acc, null_ep = _load_run_data(
-            logs_dir / null_run / "detailed_run_stats.json", ep_id
+        aap_acc, aap_ep = _load_run_data(
+            logs_dir / aap_run / "detailed_run_stats.json", ep_id
         )
 
-        _plot_accuracy_panel(axes[row, 0], agent_label, ctrl_acc, null_acc)
+        _plot_accuracy_panel(axes[row, 0], agent_label, ctrl_acc, aap_acc)
 
-        # Shared y-axis upper bound across paired Control & Null Obs panels
+        # Shared y-axis upper bound across paired Control & AAP panels
         n_c = min(max_step + 1, len(ctrl_ep["ev_bar"]))
-        n_n = min(max_step + 1, len(null_ep["ev_bar"]))
+        n_aap = min(max_step + 1, len(aap_ep["ev_bar"]))
         y_max = 1.10 * max(
             float(np.nanmax(ctrl_ep["ev_bar"][:n_c])),
             float(np.nanmax(ctrl_ep["ev_i"][:n_c])),
-            float(np.nanmax(null_ep["ev_bar"][:n_n])),
-            float(np.nanmax(null_ep["ev_i"][:n_n])),
+            float(np.nanmax(aap_ep["ev_bar"][:n_aap])),
+            float(np.nanmax(aap_ep["ev_i"][:n_aap])),
         )
 
         rot = ctrl_ep["euler_rotation"]
@@ -336,19 +338,19 @@ def make_figure(
 
         _plot_evidence_panel(
             axes[row, 1],
-            f"{agent_label}: Control (No AAP)\nvertical bar, rot={rot_str}",
+            f'{agent_label}: Control (No AAP)\n"ı" bar, rot={rot_str}',
             ctrl_ep,
             max_step=max_step,
             y_max=y_max,
-            show_null_bands=False,
+            show_aap_bands=False,
         )
         _plot_evidence_panel(
             axes[row, 2],
-            f"{agent_label}: With AAP\nvertical bar, rot={rot_str}",
-            null_ep,
+            f'{agent_label}: With AAP\n"ı" bar, rot={rot_str}',
+            aap_ep,
             max_step=max_step,
             y_max=y_max,
-            show_null_bands=True,
+            show_aap_bands=True,
         )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -381,7 +383,7 @@ def main() -> None:
         "--dist-episode",
         type=int,
         default=98,
-        help="Episode ID for distant-agent vertical bar curve (default: 98).",
+        help="Episode ID for distant-agent vertical bar bar curve (default: 98).",
     )
     parser.add_argument(
         "--surf-episode",
