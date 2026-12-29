@@ -141,42 +141,28 @@ def _plot_accuracy_panel(
     x = np.arange(len(objs))
     width = 0.34
 
-    bars_ctrl = ax.bar(
+    ax.bar(
         x - width / 2,
         [v[0] for v in ctrl_vals],
         width,
         color=TBP_PINK,
         edgecolor="#222222",
         linewidth=0.8,
-        alpha=0.5,
-        label="Control (no null obs)",
+        alpha=0.75,
+        label="Control (no AAP)",
         zorder=3,
     )
-    bars_null = ax.bar(
+    ax.bar(
         x + width / 2,
         [v[0] for v in null_vals],
         width,
         color=TBP_BLUE,
         edgecolor="#222222",
         linewidth=0.8,
-        alpha=0.5,
-        label="With Null Observations",
+        alpha=0.75,
+        label="With Absent Attended Percepts",
         zorder=3,
     )
-
-    for bars, vals in ((bars_ctrl, ctrl_vals), (bars_null, null_vals)):
-        for bar, (pct, n_ok, n_tot) in zip(bars, vals, strict=True):
-            y_text = max(pct, 0.0) + 2.5
-            ax.text(
-                bar.get_x() + bar.get_width() / 2.0,
-                y_text,
-                f"{pct:.0f}%\n({n_ok}/{n_tot})",
-                ha="center",
-                va="bottom",
-                fontsize=8.6,
-                fontweight="bold",
-                color="#1a1a1a",
-            )
 
     ax.set_xticks(x)
     ax.set_xticklabels(
@@ -186,7 +172,6 @@ def _plot_accuracy_panel(
     ax.set_yticks([0, 25, 50, 75, 100])
     ax.set_ylabel("MLH Accuracy (%)", fontsize=10, fontweight="bold")
     ax.set_title(f"{agent_label}: Accuracy", fontsize=11, fontweight="bold", pad=8)
-    ax.grid(axis="y", alpha=0.28, linestyle="--", zorder=0)
     ax.legend(
         loc="upper center",
         ncol=1,
@@ -279,34 +264,11 @@ def _plot_evidence_panel(
         zorder=5,
     )
 
-    gap_win = float(ev_bar[-1] - ev_i[-1])
-    mid_y = 0.5 * (float(ev_bar[-1]) + float(ev_i[-1]))
-    if show_null_bands and gap_win > 1.0:
-        ax.annotate(
-            "",
-            xy=(steps[-1] + 0.55, ev_bar[-1]),
-            xytext=(steps[-1] + 0.55, ev_i[-1]),
-            arrowprops={"arrowstyle": "<->", "color": TBP_BLUE, "lw": 1.5},
-            zorder=6,
-        )
-        ax.text(
-            steps[-1] + 0.95,
-            mid_y,
-            f"+{gap_win:.1f}",
-            ha="left",
-            va="center",
-            fontsize=8.6,
-            fontweight="bold",
-            color=TBP_BLUE,
-            zorder=6,
-        )
-
-    ax.set_xlim(-0.5, max_step + (3.6 if show_null_bands else 1.0))
+    ax.set_xlim(-0.5, max_step + 1.0)
     ax.set_ylim(0, y_max)
     ax.set_xlabel("Matching Step", fontsize=10, fontweight="bold")
     ax.set_ylabel("Max (MLH) Evidence", fontsize=10, fontweight="bold")
     ax.set_title(title, fontsize=10.5, fontweight="bold", pad=8)
-    ax.grid(visible=True, alpha=0.28, linestyle="--", zorder=0)
     ax.legend(loc="upper left", fontsize=8.3, frameon=True, framealpha=0.95)
     _style_axes(ax)
 
