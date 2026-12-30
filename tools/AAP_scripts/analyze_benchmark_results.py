@@ -32,9 +32,9 @@ Generates four figures plus CSV summary tables in ``--output-dir``:
   - ``03_per_benchmark_distributions.png``: Distribution of per-benchmark gaps
     relative to each benchmark's best system across all systems.
   - ``04_ycb_per_benchmark_table.png``: Side-by-side visual matrix of raw
-    Accuracy, Matching Steps, Rotation Error, MLH Rotation Error, and Symmetry
-    Detected (%) on all YCB benchmarks (including runs with a missing/in-flight
-    condition clearly marked N/A).
+    Accuracy, Matching Steps, Rotation Error, and Timeout MLH Rate on all YCB
+    benchmarks (including runs with a missing/in-flight condition clearly
+    marked N/A).
 
 Usage:
     .venv/bin/python tools/AAP_scripts/analyze_benchmark_results.py \
@@ -52,6 +52,7 @@ import matplotlib.lines as mlines
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.colors import BoundaryNorm, ListedColormap
 
 # ---------------------------------------------------------------------------
 # Styling & constants
@@ -63,16 +64,17 @@ TBP_PINK = "#f737bd"
 TBP_PURPLE = "#5d11bf"
 TBP_GREEN = "#008e42"
 TBP_GOLD = "#ffbe31"
+TBP_RED = "#ff0000"
 
 DEFAULT_SYSTEMS: list[tuple[str, str]] = [
     ("Main", "main_v18.csv"),
-    ("Control", "offspring_hyps_v18_simplified_implementation.csv"),
+    ("Offspring Only", "offspring_hyps_v18_simplified_implementation.csv"),
     ("AAP", "null_obs_v18_simplified_implementation.csv"),
 ]
 
 SYSTEM_COLORS = {
     "Main": "#64748B",  # neutral slate gray
-    "Control": TBP_PINK,  # TBP pink (Control / no AAP)
+    "Offspring Only": TBP_PINK,  # TBP pink (Control / no AAP)
     "AAP": TBP_BLUE,  # TBP blue (With Absent Attended Percepts)
 }
 
@@ -90,7 +92,7 @@ METRIC_SPECS: list[dict[str, object]] = [
     {
         "col": "overall/percent_correct",
         "title": "Accuracy",
-        "unit": "pp",
+        "unit": "%",
         "raw_unit": "%",
         "direction": "higher",
         "fmt": "{:.2f}",
@@ -134,7 +136,7 @@ METRIC_SPECS: list[dict[str, object]] = [
     },
     {
         "col": "overall/percent_used_mlh_after_timeout",
-        "title": "Timeout MLH Rate",
+        "title": "Used MLH %",
         "unit": "pp",
         "raw_unit": "%",
         "direction": "lower",
@@ -684,7 +686,12 @@ def plot_per_benchmark_distributions(
                 patch_artist=True,
                 showfliers=False,
                 zorder=2,
-                medianprops={"color": "#000000", "linewidth": 1.5, "linestyle": "--"},
+                medianprops={
+                    "color": "#000000",
+                    "linewidth": 0.5,
+                    "linestyle": "-",
+                    "alpha": 0.5,
+                },
                 whiskerprops={"color": "#64748B", "linewidth": 0.9},
                 capprops={"color": "#64748B", "linewidth": 0.9},
             )
@@ -729,7 +736,7 @@ def plot_per_benchmark_distributions(
         ax.tick_params(axis="y", labelsize=10.0)
         ax.set_ylabel(f"Gap vs. Benchmark Best ({unit})", fontsize=11.0)
         ax.set_title(
-            f"{spec['title']} (n={len(valid_b)})\n(0 = benchmark best)",
+            f"{spec['title']}",
             fontsize=11.5,
             pad=8,
         )
@@ -745,14 +752,6 @@ def plot_per_benchmark_distributions(
             markeredgewidth=1.5,
             markersize=6.5,
             label="Mean Gap",
-        ),
-        mlines.Line2D(
-            [],
-            [],
-            color="#000000",
-            linestyle="--",
-            linewidth=1.5,
-            label="Median",
         ),
     ]
     fig.legend(
@@ -788,10 +787,11 @@ def plot_ycb_per_benchmark_matrix(
     cleaned: dict[str, pd.DataFrame],
     output_dir: Path,
 ) -> Path:
-    """Visual heatmap table of Accuracy, Steps, Rot Error, MLH Rot Error, and Symmetry.
+    """Visual heatmap table of Accuracy, Steps, Rotation Error, and Timeout MLH Rate.
 
-    Includes runs that are missing or still in-flight in one condition (marked N/A)
-    so all YCB benchmarks remain visible.
+    Uses discrete TBP colors per row after rounding to the displayed precision:
+    ``TBP_GREEN`` for best (including ties), red for worst, and
+    ``TBP_GOLD`` for intermediate values.
 
     Returns:
         Path to saved figure.
@@ -811,75 +811,73 @@ def plot_ycb_per_benchmark_matrix(
     panels = [
         (
             "overall/percent_correct",
-            "Accuracy (%)\n↑ higher is better",
+            "Accuracy (%)",
             "higher",
             "{:.1f}",
         ),
         (
             "overall/avg_num_monty_matching_steps",
-            "Matching Steps\n↓ lower is better",
+            "Matching Steps",
             "lower",
             "{:.1f}",
         ),
         (
             "overall/avg_rotation_error",
-            "Rotation Error (°)\n↓ lower is better",
+            "Rotation Error (°)",
             "lower",
             "{:.1f}",
         ),
         (
-            "overall/avg_rotation_error_mlh",
-            "MLH Rot Error (°)\n↓ lower is better",
-            "lower",
-            "{:.1f}",
-        ),
-        (
-            "overall/percent_symmetry_detected",
-            "Symmetry (%)\n↓ lower is better",
+            "overall/percent_used_mlh_after_timeout",
+            "Used MLH %",
             "lower",
             "{:.1f}",
         ),
     ]
 
+    cmap = ListedColormap([TBP_RED, TBP_GOLD, TBP_GREEN])
+    cmap.set_bad("#E9ECEF")
+    norm_bins = BoundaryNorm([-0.5, 0.5, 1.5, 2.5], cmap.N)
+
     fig, axes = plt.subplots(
-        1, len(panels), figsize=(22.0, max(7.5, 0.48 * len(ycb_b) + 2.2)), dpi=200
+        1, len(panels), figsize=(18.0, max(7.5, 0.48 * len(ycb_b) + 2.2)), dpi=200
     )
 
     for ax_idx, (ax, (col, title, direction, fmt)) in enumerate(
         zip(axes, panels, strict=True)
     ):
         raw = np.full((len(ycb_b), len(sys_names)), np.nan)
-        norm = np.full((len(ycb_b), len(sys_names)), np.nan)
+        rounded = np.full((len(ycb_b), len(sys_names)), np.nan)
+        tier = np.full((len(ycb_b), len(sys_names)), np.nan)
 
         for r_i, b in enumerate(ycb_b):
             for c_i, s in enumerate(sys_names):
                 if b in cleaned[s].index and col in cleaned[s].columns:
-                    raw[r_i, c_i] = float(cleaned[s].loc[b, col])
-            row = raw[r_i]
+                    val = float(cleaned[s].loc[b, col])
+                    if not np.isnan(val):
+                        raw[r_i, c_i] = val
+                        rounded[r_i, c_i] = float(fmt.format(val))
+            row = rounded[r_i]
             valid = ~np.isnan(row)
             if valid.any():
                 rmin, rmax = float(np.nanmin(row)), float(np.nanmax(row))
-                if rmax - rmin < 1e-9:
-                    norm[r_i, valid] = 1.0  # all tied best
-                elif direction == "higher":
-                    norm[r_i, valid] = (row[valid] - rmin) / (rmax - rmin)
-                else:
-                    norm[r_i, valid] = (rmax - row[valid]) / (rmax - rmin)
+                best_v = rmax if direction == "higher" else rmin
+                worst_v = rmin if direction == "higher" else rmax
+                for c_i in range(len(sys_names)):
+                    if np.isnan(row[c_i]):
+                        continue
+                    if np.isclose(row[c_i], best_v, atol=1e-9):
+                        tier[r_i, c_i] = 2.0  # best (TBP_GREEN), including all-way ties
+                    elif np.isclose(row[c_i], worst_v, atol=1e-9):
+                        tier[r_i, c_i] = 0.0  # worst (TBP_PINK)
+                    else:
+                        tier[r_i, c_i] = 1.0  # middle (TBP_GOLD)
 
-        cmap = plt.cm.RdYlGn.copy()
-        cmap.set_bad("#E9ECEF")
-        ax.imshow(norm, cmap=cmap, vmin=0.0, vmax=1.0, aspect="auto", alpha=0.55)
+        ax.imshow(tier, cmap=cmap, norm=norm_bins, aspect="auto", alpha=0.45)
 
         for r_i in range(len(ycb_b)):
-            row = raw[r_i]
-            valid = ~np.isnan(row)
-            best_v = (
-                (np.nanmax(row) if direction == "higher" else np.nanmin(row))
-                if valid.any()
-                else np.nan
-            )
             for c_i in range(len(sys_names)):
-                val = row[c_i]
+                val = raw[r_i, c_i]
                 if np.isnan(val):
                     ax.text(
                         c_i,
@@ -891,7 +889,7 @@ def plot_ycb_per_benchmark_matrix(
                         color="#64748B",
                     )
                 else:
-                    is_best = np.isclose(val, best_v, atol=1e-9)
+                    is_best = tier[r_i, c_i] == 2.0
                     ax.text(
                         c_i,
                         r_i,
@@ -899,7 +897,7 @@ def plot_ycb_per_benchmark_matrix(
                         ha="center",
                         va="center",
                         fontsize=9.2,
-                        color="#000000" if is_best else "#333333",
+                        color="#000000" if is_best else "#222222",
                     )
 
         # Horizontal category dividers
@@ -928,7 +926,8 @@ def plot_ycb_per_benchmark_matrix(
             spine.set_linewidth(1.0)
 
     fig.suptitle(
-        "Per-Benchmark Raw Results Across YCB Runs (Green = Best, Red = Worst)",
+        "Per-Benchmark Raw Results Across YCB Runs "
+        "(Green = Best, Gold = Middle, Red = Worst)",
         fontsize=13.5,
         y=0.985,
     )
