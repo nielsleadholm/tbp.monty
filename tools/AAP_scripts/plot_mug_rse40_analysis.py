@@ -63,30 +63,41 @@ CLUSTER_SUBTITLES = {
 }
 CLUSTER_BG = {
     "Baseline": "#F8FAFC",
-    "Noise": "#F1F5F9",
-    "Raw Noise": "#FFF7ED",
+    "Noise": "#FFFFFF",
+    "Raw Noise": "#F8FAFC",
 }
 
-COLOR_IMPROVE = "#2563EB"  # vibrant blue (AAP improves)
-COLOR_REGRESS = "#EC4899"  # vibrant pink (AAP regresses)
-COLOR_SYM_FIXED = "#9333EA"  # rich purple (steps up, but false sym -> False)
+# Official TBP Scientific Notation Palette
+TBP_BLUE = "#00a0df"
+TBP_PINK = "#f737bd"
+TBP_PURPLE = "#5d11bf"
+
+COLOR_IMPROVE = TBP_BLUE  # AAP improves
+COLOR_REGRESS = TBP_PINK  # AAP regresses
+COLOR_SYM_FIXED = TBP_PURPLE  # steps up, but false sym -> False
 COLOR_TIE = "#94A3B8"  # neutral slate gray (unchanged)
 
 COLOR_CTRL_MARKER = "#334155"  # dark slate dot for Control
 COLOR_CTRL_BAR = "#64748B"  # cool slate bar for Control
-COLOR_AAP_BAR = "#2563EB"  # blue bar for AAP
+COLOR_AAP_BAR = TBP_BLUE  # blue bar for AAP
 
 plt.rcParams.update(
     {
         "font.family": "sans-serif",
-        "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica"],
+        "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
         "axes.spines.top": False,
         "axes.spines.right": False,
-        "axes.edgecolor": "#475569",
-        "axes.linewidth": 0.85,
-        "xtick.color": "#334155",
-        "ytick.color": "#334155",
-        "text.color": "#1E293B",
+        "axes.edgecolor": "#000000",
+        "axes.linewidth": 1.5,
+        "xtick.color": "#000000",
+        "ytick.color": "#000000",
+        "xtick.major.width": 1.5,
+        "ytick.major.width": 1.5,
+        "xtick.major.size": 4.5,
+        "ytick.major.size": 4.5,
+        "xtick.direction": "out",
+        "ytick.direction": "out",
+        "text.color": "#000000",
         "figure.facecolor": "white",
         "axes.facecolor": "white",
     }
@@ -235,7 +246,6 @@ def _draw_directional_dumbbell_panel(
     aap_col: str,
     xlabel: str,
     title: str,
-    unit: str,
     tie_tol: float = 1e-6,
     show_cluster_labels: bool = True,
     highlight_sym_fixed_regressions: bool = False,
@@ -401,7 +411,7 @@ def _draw_directional_dumbbell_panel(
             [y_start - 1.2, y_end + 1.2],
             color=COLOR_CTRL_MARKER,
             linestyle=":",
-            linewidth=1.1,
+            linewidth=1.2,
             alpha=0.65,
             zorder=1,
         )
@@ -410,37 +420,9 @@ def _draw_directional_dumbbell_panel(
             [y_start - 1.2, y_end + 1.2],
             color=COLOR_IMPROVE if a_mean <= c_mean else COLOR_REGRESS,
             linestyle="--",
-            linewidth=1.2,
-            alpha=0.75,
+            linewidth=1.3,
+            alpha=0.80,
             zorder=1,
-        )
-
-        # Inline cluster summary badge on right side of the cluster band
-        n_imp = int(imp_mask.sum())
-        n_sf = int(sym_fixed_mask.sum())
-        n_reg = int(reg_mask.sum())
-        n_tie = int(tie_mask.sum())
-        if highlight_sym_fixed_regressions:
-            counts_line = f"▲{n_imp} better  ◆{n_sf} sym→F  ▼{n_reg} worse  ={n_tie}"
-        else:
-            counts_line = f"▲{n_imp} better  ▼{n_reg} worse  ={n_tie}"
-        ax.text(
-            0.985,
-            (y_start + y_end) / 2.0,
-            f"μ: {c_mean:.1f}{unit} → {a_mean:.1f}{unit}\n{counts_line}",
-            transform=ax.get_yaxis_transform(),
-            ha="right",
-            va="center",
-            fontsize=7.8,
-            color="#1E293B",
-            bbox={
-                "boxstyle": "round,pad=0.28",
-                "facecolor": "white",
-                "edgecolor": "#CBD5E1",
-                "alpha": 0.92,
-                "linewidth": 0.8,
-            },
-            zorder=9,
         )
 
         y_cursor = y_end + gap + 1.0
@@ -448,7 +430,7 @@ def _draw_directional_dumbbell_panel(
     # Dividers between clusters
     for i in range(len(cluster_spans) - 1):
         mid_y = (cluster_spans[i][2] + cluster_spans[i + 1][1]) / 2.0
-        ax.axhline(mid_y, color="#94A3B8", linestyle="-", linewidth=0.9, alpha=0.8)
+        ax.axhline(mid_y, color="#CBD5E1", linestyle="-", linewidth=1.0, alpha=0.9)
 
     # Y-axis cluster labels
     y_ticks = [(s[1] + s[2]) / 2.0 for s in cluster_spans]
@@ -459,8 +441,7 @@ def _draw_directional_dumbbell_panel(
                 f"{name}\n({CLUSTER_SUBTITLES.get(name, '')})\nn={len(sub)}"
                 for name, _, _, sub in cluster_spans
             ],
-            fontsize=9.3,
-            fontweight="bold",
+            fontsize=10.5,
         )
     else:
         ax.set_yticklabels([])
@@ -469,14 +450,14 @@ def _draw_directional_dumbbell_panel(
         ax.set_xlim(*xlim)
     else:
         max_x = float(np.nanmax([df[ctrl_col].max(), df[aap_col].max()]))
-        ax.set_xlim(-max_x * 0.03, max_x * 1.38)
+        ax.set_xlim(-max_x * 0.03, max_x * 1.06)
     if xticks is not None:
         ax.set_xticks(xticks)
+    ax.tick_params(axis="x", labelsize=10)
     ax.set_ylim(-2.5, y_cursor - gap + 1.5)
     ax.invert_yaxis()
-    ax.set_xlabel(xlabel, fontsize=9.6, fontweight="bold")
-    ax.set_title(title, fontsize=11.0, fontweight="bold", pad=10)
-    ax.grid(axis="x", linestyle=":", alpha=0.45, zorder=0)
+    ax.set_xlabel(xlabel, fontsize=11.5)
+    ax.set_title(title, fontsize=12.0, pad=10)
 
 
 def _draw_grouped_bar_panel(
@@ -488,14 +469,11 @@ def _draw_grouped_bar_panel(
     ylabel: str,
     title: str,
     ylim: tuple[float, float],
-    lower_is_better: bool,
 ) -> None:
     """Draw Control vs. AAP bar plot for All + each experiment-type cluster."""
     groups = ["All"] + [c for c in CLUSTER_ORDER if (df["cluster"] == c).any()]
     ctrl_rates: list[float] = []
     aap_rates: list[float] = []
-    ctrl_counts: list[str] = []
-    aap_counts: list[str] = []
     ns: list[int] = []
 
     for grp in groups:
@@ -505,8 +483,6 @@ def _draw_grouped_bar_panel(
         a_cnt = int(sub[aap_col].sum())
         ctrl_rates.append(100.0 * c_cnt / n)
         aap_rates.append(100.0 * a_cnt / n)
-        ctrl_counts.append(f"{c_cnt}/{n}")
-        aap_counts.append(f"{a_cnt}/{n}")
         ns.append(n)
 
     x = np.arange(len(groups)) * 1.15
@@ -516,8 +492,8 @@ def _draw_grouped_bar_panel(
         ctrl_rates,
         width=w * 0.92,
         color=COLOR_CTRL_BAR,
-        alpha=0.90,
-        edgecolor="white",
+        alpha=0.80,
+        edgecolor="none",
         label="Control (Offspring Only)",
         zorder=3,
     )
@@ -526,63 +502,22 @@ def _draw_grouped_bar_panel(
         aap_rates,
         width=w * 0.92,
         color=COLOR_AAP_BAR,
-        alpha=0.90,
-        edgecolor="white",
-        label="AAP (Absent Attended Percepts)",
+        alpha=0.80,
+        edgecolor="none",
+        label="With Absent Attended Percepts",
         zorder=3,
     )
 
-    for xi, cr, ar, cc, ac in zip(
-        x, ctrl_rates, aap_rates, ctrl_counts, aap_counts, strict=True
-    ):
-        ax.annotate(
-            f"{cr:.1f}%\n({cc})",
-            xy=(xi - w / 2, cr),
-            xytext=(-3, 3),
-            textcoords="offset points",
-            ha="center",
-            va="bottom",
-            fontsize=6.8,
-            color="#334155",
-        )
-        ax.annotate(
-            f"{ar:.1f}%\n({ac})",
-            xy=(xi + w / 2, ar),
-            xytext=(3, 3),
-            textcoords="offset points",
-            ha="center",
-            va="bottom",
-            fontsize=6.8,
-            fontweight="bold",
-            color="#1E3A8A",
-        )
-        delta = ar - cr
-        if abs(delta) > 1e-9:
-            improved = (delta < 0) if lower_is_better else (delta > 0)
-            col = COLOR_IMPROVE if improved else COLOR_REGRESS
-            y_top = max(cr, ar) + (ylim[1] - ylim[0]) * 0.14
-            ax.text(
-                xi,
-                y_top,
-                f"Δ {delta:+.1f} pp",
-                ha="center",
-                va="bottom",
-                fontsize=8.0,
-                fontweight="bold",
-                color=col,
-            )
-
-    ax.axvline(0.5 * 1.15, color="#94A3B8", linestyle="--", linewidth=0.9, alpha=0.8)
+    ax.axvline(0.5 * 1.15, color="#CBD5E1", linestyle="--", linewidth=1.0, alpha=0.9)
     ax.set_xticks(x)
     ax.set_xticklabels(
         [f"{g}\n(n={n})" for g, n in zip(groups, ns, strict=True)],
-        fontsize=8.6,
-        fontweight="bold",
+        fontsize=10.0,
     )
-    ax.set_ylabel(ylabel, fontsize=9.3, fontweight="bold")
+    ax.tick_params(axis="y", labelsize=10)
+    ax.set_ylabel(ylabel, fontsize=11.5)
     ax.set_ylim(*ylim)
-    ax.set_title(title, fontsize=10.8, fontweight="bold", pad=10)
-    ax.grid(axis="y", linestyle=":", alpha=0.45, zorder=0)
+    ax.set_title(title, fontsize=12.0, pad=10)
 
 
 # ---------------------------------------------------------------------------
@@ -621,12 +556,11 @@ def build_mug_rse40_figure(
         df,
         ctrl_col="ctrl_mlh_rot",
         aap_col="aap_mlh_rot",
-        xlabel="MLH Rotation Error (°)  —  ↓ lower is better",
-        title="A. Paired MLH Rotation Error Distribution",
-        unit="°",
+        xlabel="MLH Rotation Error (°)",
+        title="A. Paired MLH Rotation Error",
         tie_tol=1e-4,
         show_cluster_labels=True,
-        xlim=(-5.0, 232.0),
+        xlim=(-5.0, 190.0),
         xticks=[0, 30, 60, 90, 120, 150, 180],
     )
 
@@ -635,9 +569,8 @@ def build_mug_rse40_figure(
         df,
         ctrl_col="ctrl_steps",
         aap_col="aap_steps",
-        xlabel="Matching Steps to Convergence  —  ↓ lower is better",
-        title="B. Paired Matching Steps Distribution",
-        unit="",
+        xlabel="Matching Steps to Convergence",
+        title="B. Paired Matching Steps",
         tie_tol=1e-6,
         show_cluster_labels=False,
         highlight_sym_fixed_regressions=True,
@@ -652,12 +585,18 @@ def build_mug_rse40_figure(
         df,
         ctrl_col="ctrl_sym",
         aap_col="aap_sym",
-        ylabel="False Symmetry Rate (%)  —  ↓ lower is better",
-        title="C. False Symmetry Rate (FP)",
-        ylim=(0.0, max(45.0, max_fp + 14.0)),
-        lower_is_better=True,
+        ylabel="False Symmetry Rate (%)",
+        title="C. False Symmetry Rate",
+        ylim=(0.0, max(38.0, max_fp + 9.0)),
     )
-    ax_fp.legend(loc="upper right", frameon=True, facecolor="white", fontsize=8.5)
+    ax_fp.legend(
+        loc="upper right",
+        frameon=True,
+        facecolor="white",
+        edgecolor="#cccccc",
+        framealpha=0.95,
+        fontsize=9.5,
+    )
 
     # Shared bottom legend for directional dumbbell panels
     legend_handles = [
@@ -680,7 +619,7 @@ def build_mug_rse40_figure(
             markeredgecolor="white",
             markersize=6.8,
             linewidth=2.0,
-            label="AAP Improves (Blue)",
+            label="AAP Improves",
         ),
         mlines.Line2D(
             [],
@@ -691,7 +630,7 @@ def build_mug_rse40_figure(
             markeredgecolor="white",
             markersize=6.8,
             linewidth=2.0,
-            label="AAP Steps ↑, False Sym Fixed (Purple)",
+            label="AAP Steps ↑, False Sym Fixed",
         ),
         mlines.Line2D(
             [],
@@ -702,7 +641,7 @@ def build_mug_rse40_figure(
             markeredgecolor="white",
             markersize=6.8,
             linewidth=2.0,
-            label="AAP Regresses (Pink)",
+            label="AAP Regresses",
         ),
         mlines.Line2D(
             [],
@@ -711,7 +650,7 @@ def build_mug_rse40_figure(
             marker="o",
             markersize=5.5,
             linewidth=1.2,
-            label="No Change (Tie)",
+            label="No Change",
         ),
         mlines.Line2D(
             [],
@@ -736,19 +675,17 @@ def build_mug_rse40_figure(
         ncol=4,
         frameon=True,
         facecolor="white",
-        edgecolor="#CBD5E1",
-        fontsize=8.6,
+        edgecolor="#cccccc",
+        framealpha=0.95,
+        fontsize=9.5,
         bbox_to_anchor=(0.45, 0.012),
     )
 
     fig.suptitle(
-        f"{object_name.capitalize()} Evaluation Under required_symmetry_evidence = 40 "
-        f"({n_eps} Paired Episodes Across {n_benchmarks} Core YCB Benchmarks)\n"
-        "Control (●) vs. Absent Attended Percepts / AAP (◆)  —  "
-        "Blue = AAP Improves, Purple = Steps ↑ & False Sym Fixed, Pink = AAP Regresses",
-        fontsize=13.2,
-        fontweight="bold",
-        y=0.978,
+        f"{object_name.capitalize()} Evaluation (rse=40): "
+        f"{n_eps} Paired Episodes Across {n_benchmarks} Core YCB Benchmarks",
+        fontsize=14.0,
+        y=0.965,
     )
     fig.subplots_adjust(top=0.89, bottom=0.11, left=0.095, right=0.98)
     output_path.parent.mkdir(parents=True, exist_ok=True)

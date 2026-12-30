@@ -92,15 +92,43 @@ CANDIDATE_EPISODES: list[tuple[str, int, str]] = [
     ("randrot_noise_77obj_surf_agent", 0, "rr_noise_77obj_surf ep 0"),
 ]
 
-# Color palette
+# Official TBP Scientific Notation Palette
+TBP_BLUE = "#00a0df"
+TBP_PINK = "#f737bd"
+TBP_PURPLE = "#5d11bf"
+TBP_GREEN = "#008e42"
+TBP_GOLD = "#ffbe31"
+
 COLOR_BASELINE = "#475569"  # neutral slate for semi-transparent possible hypotheses
-COLOR_STD_JUMP = "#2563EB"  # blue vertical dashed line for standard hyp test
-COLOR_AAP_LINE = "#EC4899"  # pink vertical dashed line for AAP
-COLOR_AAP_ELIM = "#EC4899"  # pink points for AAP-affected/eliminated hypotheses
-COLOR_OFFSPRING = "#16A34A"  # green points for new offspring hypotheses
-COLOR_OFF_ELIM = "#FACC15"  # yellow points for offspring immediately hit by AAP
-COLOR_OFF_ELIM_EDGE = "#854D0E"  # dark amber edge so yellow is crisp on white
-COLOR_AAP_MLH_X = "#BE185D"  # deep pink/magenta for informing MLH 'X' marker
+COLOR_STD_JUMP = TBP_BLUE  # blue vertical dashed line for standard hyp test
+COLOR_AAP_LINE = TBP_PINK  # pink vertical dashed line for AAP
+COLOR_AAP_ELIM = TBP_PINK  # pink points for AAP-affected/eliminated hypotheses
+COLOR_OFFSPRING = TBP_GREEN  # green points for new offspring hypotheses
+COLOR_OFF_ELIM = TBP_GOLD  # gold points for offspring immediately hit by AAP
+COLOR_OFF_ELIM_EDGE = "#854D0E"  # dark amber edge so gold is crisp on white
+COLOR_AAP_MLH_X = TBP_PURPLE  # purple for informing MLH 'X' marker
+
+plt.rcParams.update(
+    {
+        "font.family": "sans-serif",
+        "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.edgecolor": "#000000",
+        "axes.linewidth": 1.5,
+        "xtick.color": "#000000",
+        "ytick.color": "#000000",
+        "xtick.major.width": 1.5,
+        "ytick.major.width": 1.5,
+        "xtick.major.size": 4.5,
+        "ytick.major.size": 4.5,
+        "xtick.direction": "out",
+        "ytick.direction": "out",
+        "text.color": "#000000",
+        "figure.facecolor": "white",
+        "axes.facecolor": "white",
+    }
+)
 
 
 # ---------------------------------------------------------------------------
@@ -619,8 +647,6 @@ def _plot_condition_panel(
                 yellow_x.extend([t] * len(y_geos))
                 yellow_y.extend(y_geos)
 
-    ax.axhline(0.0, color="#94A3B8", linestyle=":", linewidth=0.9, zorder=1)
-
     for t in std_jump_steps:
         ax.axvline(
             t,
@@ -718,12 +744,12 @@ def _plot_condition_panel(
     ax.set_xlim(0, max_x + 2)
     ax.set_ylim(-5, 185)
     ax.set_yticks([0, 30, 60, 90, 120, 150, 180])
-    ax.set_yticklabels(["0°", "30°", "60°", "90°", "120°", "150°", "180°"], fontsize=9)
-    ax.grid(axis="y", linestyle=":", alpha=0.45, color="#CBD5E1")
+    ax.set_yticklabels(["0°", "30°", "60°", "90°", "120°", "150°", "180°"], fontsize=10)
+    ax.tick_params(axis="x", labelsize=10)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.set_xlabel("Matching Step", fontsize=10, fontweight="bold")
-    ax.set_title(title, fontsize=10.8, fontweight="bold", pad=8)
+    ax.set_xlabel("Matching Step", fontsize=11.5)
+    ax.set_title(title, fontsize=11.5, pad=8)
 
 
 def plot_episode_pair(
@@ -767,8 +793,7 @@ def plot_episode_pair(
 
     ax_ctrl.set_ylabel(
         "Geodesic Distance from Ground-Truth Rotation",
-        fontsize=10.5,
-        fontweight="bold",
+        fontsize=11.5,
     )
 
     aap_label = (
@@ -855,8 +880,7 @@ def plot_episode_pair(
 
     fig.suptitle(
         f"Mug Hypothesis-Space Geodesic Error Over Time: {label} (rse=40)",
-        fontsize=12.5,
-        fontweight="bold",
+        fontsize=13.0,
         y=0.985,
     )
     fig.legend(
@@ -865,9 +889,10 @@ def plot_episode_pair(
         bbox_to_anchor=(0.5, 0.935),
         ncol=4,
         frameon=True,
-        facecolor="#F8FAFC",
-        edgecolor="#CBD5E1",
-        fontsize=8.6,
+        facecolor="white",
+        edgecolor="#cccccc",
+        framealpha=0.95,
+        fontsize=9.0,
     )
     fig.subplots_adjust(top=0.80, bottom=0.12, left=0.06, right=0.985)
     out_path.parent.mkdir(parents=True, exist_ok=True)

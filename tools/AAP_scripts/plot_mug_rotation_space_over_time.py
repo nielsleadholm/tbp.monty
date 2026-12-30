@@ -93,27 +93,38 @@ DEFAULT_EPISODES: list[tuple[str, int]] = [
     ("randrot_noise_77obj_surf_agent", 0),
 ]
 
+# Official TBP Scientific Notation Palette
+TBP_BLUE = "#00a0df"
+TBP_PINK = "#f737bd"
+TBP_GREEN = "#008e42"
+
 COLOR_CTRL = "#475569"  # slate
-COLOR_AAP = "#2563EB"  # blue
-COLOR_AAP_EVENT = "#EA580C"  # vivid orange for AAP empty-space tests
-COLOR_HANDLE = "#16A34A"  # green for true handle hits & 0 deg truth line
-COLOR_MLH = "#0F172A"  # near-black for MLH curve
+COLOR_AAP = TBP_BLUE  # blue
+COLOR_AAP_EVENT = TBP_PINK  # pink for AAP empty-space tests
+COLOR_HANDLE = TBP_GREEN  # green for true handle hits & jumps
+COLOR_MLH = "#000000"  # black for MLH curve
 
 NUM_AZIMUTH_BINS = 24  # 15 deg per bin across [-180, +180]
 
 plt.rcParams.update(
     {
         "font.family": "sans-serif",
-        "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica"],
+        "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
         "axes.spines.top": False,
         "axes.spines.right": False,
-        "axes.edgecolor": "#475569",
-        "axes.linewidth": 0.8,
-        "xtick.color": "#334155",
-        "ytick.color": "#334155",
-        "text.color": "#1E293B",
+        "axes.edgecolor": "#000000",
+        "axes.linewidth": 1.5,
+        "xtick.color": "#000000",
+        "ytick.color": "#000000",
+        "xtick.major.width": 1.5,
+        "ytick.major.width": 1.5,
+        "xtick.major.size": 4.5,
+        "ytick.major.size": 4.5,
+        "xtick.direction": "out",
+        "ytick.direction": "out",
+        "text.color": "#000000",
         "figure.facecolor": "white",
-        "axes.facecolor": "#FAFAFA",
+        "axes.facecolor": "white",
     }
 )
 
@@ -573,14 +584,14 @@ def _plot_single_trajectory(
     ax.set_xlim(0, max_step + 2)
     ax.set_ylim(-185, 185)
     ax.set_yticks([-180, -90, 0, 90, 180])
+    ax.tick_params(labelsize=9.5)
     if show_ylabel:
-        ax.set_ylabel("Handle Azimuth\nError (°)", fontsize=8.3, fontweight="bold")
+        ax.set_ylabel("Handle Azimuth\nError (°)", fontsize=10.0)
     else:
         ax.set_yticklabels([])
     if show_xlabel:
-        ax.set_xlabel("Matching Step", fontsize=9.2, fontweight="bold")
-    ax.set_title(title, fontsize=9.4, fontweight="bold", pad=4)
-    ax.grid(axis="y", linestyle=":", alpha=0.35, zorder=0)
+        ax.set_xlabel("Matching Step", fontsize=11.0)
+    ax.set_title(title, fontsize=10.5, pad=6)
 
 
 def plot_all_candidates_grid(
@@ -708,21 +719,19 @@ def plot_all_candidates_grid(
         ncol=3,
         frameon=True,
         facecolor="white",
-        edgecolor="#CBD5E1",
-        fontsize=8.8,
+        edgecolor="#cccccc",
+        framealpha=0.95,
+        fontsize=9.5,
         bbox_to_anchor=(0.5, 0.006),
     )
 
     fig.suptitle(
         "Mug Rotation Hypothesis Space Over Time: "
-        "Control vs. Absent Attended Percepts (AAP, rse=40)\n"
-        "Signed Handle-Azimuth Error of Surviving Possible Hypotheses "
-        "(Gray Region = Already Converged)",
-        fontsize=13.0,
-        fontweight="bold",
+        "Control vs. Absent Attended Percepts (rse=40)",
+        fontsize=13.5,
         y=0.992,
     )
-    fig.tight_layout(rect=[0.0, 0.045, 1.0, 0.968])
+    fig.tight_layout(rect=[0.0, 0.045, 1.0, 0.972])
     fig.savefig(output_path, dpi=200)
     plt.close(fig)
     return output_path
@@ -780,15 +789,18 @@ def plot_coverage_summary(
     ax0.plot(grid_x, a_mean, color=COLOR_AAP, linewidth=2.2, label="AAP (mean ± SEM)")
     ax0.set_xlim(1, global_max)
     ax0.set_ylim(0, 108)
-    ax0.set_title(
-        f"Pooled Mean Across All {n} Episodes", fontsize=10.2, fontweight="bold"
+    ax0.tick_params(labelsize=10)
+    ax0.set_title(f"Pooled Mean Across All {n} Episodes", fontsize=11.5, pad=6)
+    ax0.set_xlabel("Matching Step", fontsize=10.5)
+    ax0.set_ylabel("360° Rotation Space\nOccupied (% of 15° bins)", fontsize=10.5)
+    ax0.legend(
+        loc="upper right",
+        fontsize=8.8,
+        frameon=True,
+        facecolor="white",
+        edgecolor="#cccccc",
+        framealpha=0.95,
     )
-    ax0.set_xlabel("Matching Step", fontsize=8.8)
-    ax0.set_ylabel(
-        "360° Rotation Space\nOccupied (% of 15° bins)", fontsize=8.8, fontweight="bold"
-    )
-    ax0.grid(linestyle=":", alpha=0.45)
-    ax0.legend(loc="upper right", fontsize=8.0, frameon=True, facecolor="white")
 
     # Remaining panels: individual episodes
     for idx, pair in enumerate(pairs):
@@ -885,16 +897,23 @@ def plot_coverage_summary(
         )
 
         ax.set_ylim(0, 108)
+        ax.tick_params(labelsize=10)
         ax.set_title(
             f"{short_exp_label(pair['experiment'])} (ep {pair['episode']})",
-            fontsize=9.5,
-            fontweight="bold",
+            fontsize=11.0,
+            pad=6,
         )
-        ax.set_xlabel("Matching Step", fontsize=8.6)
+        ax.set_xlabel("Matching Step", fontsize=10.5)
         if (idx + 1) % ncols == 0:
-            ax.set_ylabel("360° Space Occupied (%)", fontsize=8.6, fontweight="bold")
-        ax.grid(linestyle=":", alpha=0.45)
-        ax.legend(loc="upper right", fontsize=7.6, frameon=True, facecolor="white")
+            ax.set_ylabel("360° Space Occupied (%)", fontsize=10.5)
+        ax.legend(
+            loc="upper right",
+            fontsize=8.5,
+            frameon=True,
+            facecolor="white",
+            edgecolor="#cccccc",
+            framealpha=0.95,
+        )
 
     for extra_ax in ax_list[n + 1 :]:
         extra_ax.set_visible(False)
@@ -919,7 +938,7 @@ def plot_coverage_summary(
             color=COLOR_AAP_EVENT,
             linestyle=":",
             linewidth=1.3,
-            label="AAP Fired (Empty-Space Miss)",
+            label="Absent Attended Percept Step",
         ),
         mlines.Line2D(
             [],
@@ -948,21 +967,18 @@ def plot_coverage_summary(
         ncol=3,
         frameon=True,
         facecolor="white",
-        edgecolor="#CBD5E1",
-        fontsize=8.8,
+        edgecolor="#cccccc",
+        framealpha=0.95,
+        fontsize=9.5,
         bbox_to_anchor=(0.5, 0.008),
     )
 
     fig.suptitle(
-        "Progressive Narrowing of the 360° Mug Handle-Azimuth Hypothesis Space "
-        "(rse=40)\n"
-        "% of 24 (15°) Azimuth Bins Occupied; Green Circles = Hypothesis-Testing "
-        "Jumps, Orange Lines = AAP Fired",
-        fontsize=12.6,
-        fontweight="bold",
-        y=0.985,
+        "Progressive Narrowing of the 360° Mug Handle-Azimuth Hypothesis Space (rse=40)",
+        fontsize=13.5,
+        y=0.98,
     )
-    fig.tight_layout(rect=[0.0, 0.055, 1.0, 0.935])
+    fig.tight_layout(rect=[0.0, 0.06, 1.0, 0.945])
     fig.savefig(output_path, dpi=200)
     plt.close(fig)
     return output_path
@@ -1122,15 +1138,18 @@ def plot_geodesic_breadth_and_jumps(
     ax0.set_xlim(1, global_max)
     ax0.set_ylim(-4, 186)
     ax0.set_yticks([0, 45, 90, 135, 180])
-    ax0.set_title(
-        f"Pooled Mean Across All {n} Episodes", fontsize=10.2, fontweight="bold"
+    ax0.tick_params(labelsize=10)
+    ax0.set_title(f"Pooled Mean Across All {n} Episodes", fontsize=11.5, pad=6)
+    ax0.set_xlabel("Matching Step", fontsize=10.5)
+    ax0.set_ylabel("Geodesic Rotation Error\nw.r.t. GT (°)", fontsize=10.5)
+    ax0.legend(
+        loc="upper right",
+        fontsize=8.5,
+        frameon=True,
+        facecolor="white",
+        edgecolor="#cccccc",
+        framealpha=0.95,
     )
-    ax0.set_xlabel("Matching Step", fontsize=8.8)
-    ax0.set_ylabel(
-        "Geodesic Rotation Error\nw.r.t. GT (°)", fontsize=8.8, fontweight="bold"
-    )
-    ax0.grid(linestyle=":", alpha=0.45)
-    ax0.legend(loc="upper right", fontsize=7.6, frameon=True, facecolor="white")
 
     # Individual episode panels
     for idx, pair in enumerate(pairs):
@@ -1227,16 +1246,23 @@ def plot_geodesic_breadth_and_jumps(
 
         ax.set_ylim(-4, 186)
         ax.set_yticks([0, 45, 90, 135, 180])
+        ax.tick_params(labelsize=10)
         ax.set_title(
             f"{short_exp_label(pair['experiment'])} (ep {pair['episode']})",
-            fontsize=9.5,
-            fontweight="bold",
+            fontsize=11.0,
+            pad=6,
         )
-        ax.set_xlabel("Matching Step", fontsize=8.6)
+        ax.set_xlabel("Matching Step", fontsize=10.5)
         if (idx + 1) % ncols == 0:
-            ax.set_ylabel("Geodesic Error (°)", fontsize=8.6, fontweight="bold")
-        ax.grid(linestyle=":", alpha=0.45)
-        ax.legend(loc="upper right", fontsize=7.5, frameon=True, facecolor="white")
+            ax.set_ylabel("Geodesic Error (°)", fontsize=10.5)
+        ax.legend(
+            loc="upper right",
+            fontsize=8.5,
+            frameon=True,
+            facecolor="white",
+            edgecolor="#cccccc",
+            framealpha=0.95,
+        )
 
     for extra_ax in ax_list[n + 1 :]:
         extra_ax.set_visible(False)
@@ -1280,7 +1306,7 @@ def plot_geodesic_breadth_and_jumps(
             color=COLOR_AAP_EVENT,
             linestyle=":",
             linewidth=1.3,
-            label="AAP Fired (Empty-Space Miss)",
+            label="Absent Attended Percept Step",
         ),
     ]
     fig.legend(
@@ -1289,21 +1315,19 @@ def plot_geodesic_breadth_and_jumps(
         ncol=3,
         frameon=True,
         facecolor="white",
-        edgecolor="#CBD5E1",
-        fontsize=8.8,
+        edgecolor="#cccccc",
+        framealpha=0.95,
+        fontsize=9.5,
         bbox_to_anchor=(0.5, 0.008),
     )
 
     fig.suptitle(
         "Mug Geodesic Rotation Hypothesis Breadth & MLH Error Over Time "
-        "(Control vs. AAP, rse=40)\n"
-        "Shaded Band = Surviving Possible Hypotheses (min-max geodesic w.r.t. GT); "
-        "Green Circles = Hypothesis-Testing Jumps",
-        fontsize=12.8,
-        fontweight="bold",
-        y=0.985,
+        "(Control vs. AAP, rse=40)",
+        fontsize=13.5,
+        y=0.98,
     )
-    fig.tight_layout(rect=[0.0, 0.055, 1.0, 0.935])
+    fig.tight_layout(rect=[0.0, 0.06, 1.0, 0.945])
     fig.savefig(output_path, dpi=200)
     plt.close(fig)
     return output_path

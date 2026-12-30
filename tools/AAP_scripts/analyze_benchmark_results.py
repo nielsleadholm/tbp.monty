@@ -6,7 +6,7 @@
 # Use of this source code is governed by the MIT
 # license that can be found in the LICENSE file or at
 # https://opensource.org/licenses/MIT.
-"""Side-by-side analysis of Main, Offspring Control, and Null Obs benchmark runs.
+"""Side-by-side analysis of Main, Offspring Control, and AAP benchmark runs.
 
 Compares all available systems side-by-side across benchmarks where every system
 has valid (non-NaN) results, anchoring each metric/suite at ``0`` for the
@@ -15,14 +15,14 @@ others fall below (for higher-is-better metrics) or rise above (for
 lower-is-better metrics).
 
 Default systems loaded from ``--results-dir`` (ignoring ``backup/``):
-  1. ``Main``: ``recent_main.csv``
-  2. ``Control v16``: ``v16_offspring_control_new_metrics.csv``
-  3. ``Null v16``: ``v16_null_obs_new_metrics.csv``
+  1. ``Main``: ``main_v18.csv``
+  2. ``Control``: ``offspring_hyps_v18_simplified_implementation.csv``
+  3. ``AAP``: ``null_obs_v18_simplified_implementation.csv``
 
-Metrics that are only present in newer CSVs (such as
+Metrics that are only present (with non-NaN values) in newer CSVs (such as
 ``overall/avg_rotation_error_mlh`` and ``overall/percent_symmetry_detected``)
 are automatically compared across the systems that report them, with ``N/A``
-shown for older runs.
+shown for runs without those metrics.
 
 Generates four figures plus CSV summary tables in ``--output-dir``:
   - ``01_overall_vs_best.png``: Overall mean across all matched benchmarks,
@@ -39,7 +39,7 @@ Generates four figures plus CSV summary tables in ``--output-dir``:
 Usage:
     .venv/bin/python tools/AAP_scripts/analyze_benchmark_results.py \
         --results-dir ../results/AAP_analysis/aws_results \
-        --output-dir ../results/AAP_analysis/script_outputs/v16_analysis
+        --output-dir ../results/AAP_analysis/script_outputs/v18_analysis
 """
 
 from __future__ import annotations
@@ -57,26 +57,33 @@ import pandas as pd
 # Styling & constants
 # ---------------------------------------------------------------------------
 
+# Official TBP Scientific Notation Palette
+TBP_BLUE = "#00a0df"
+TBP_PINK = "#f737bd"
+TBP_PURPLE = "#5d11bf"
+TBP_GREEN = "#008e42"
+TBP_GOLD = "#ffbe31"
+
 DEFAULT_SYSTEMS: list[tuple[str, str]] = [
-    ("Main", "recent_main.csv"),
-    ("Control v16", "v16_offspring_control_new_metrics.csv"),
-    ("Null v16", "v16_null_obs_new_metrics.csv"),
+    ("Main", "main_v18.csv"),
+    ("Control", "offspring_hyps_v18_simplified_implementation.csv"),
+    ("AAP", "null_obs_v18_simplified_implementation.csv"),
 ]
 
 SYSTEM_COLORS = {
-    "Main": "#6C757D",         # neutral slate gray
-    "Control v16": "#457B9D",  # steel blue
-    "Null v16": "#2A9D8F",     # teal
+    "Main": "#64748B",  # neutral slate gray
+    "Control": TBP_PINK,  # TBP pink (Control / no AAP)
+    "AAP": TBP_BLUE,  # TBP blue (With Absent Attended Percepts)
 }
 
 CATEGORY_ORDER = ["YCB-10sim", "YCB-77", "YCB-10dist", "Unsupervised", "COWS"]
 
 CATEGORY_COLORS = {
-    "YCB-10sim": "#E63946",     # crimson red
-    "YCB-77": "#1D3557",        # deep navy
-    "YCB-10dist": "#2A9D8F",    # teal
-    "Unsupervised": "#9B5DE5",  # purple
-    "COWS": "#E9A825",          # amber
+    "YCB-10sim": TBP_PINK,
+    "YCB-77": TBP_PURPLE,
+    "YCB-10dist": TBP_BLUE,
+    "Unsupervised": TBP_GREEN,
+    "COWS": TBP_GOLD,
 }
 
 METRIC_SPECS: list[dict[str, object]] = [
@@ -157,16 +164,22 @@ METRIC_SPECS: list[dict[str, object]] = [
 plt.rcParams.update(
     {
         "font.family": "sans-serif",
-        "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica"],
+        "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
         "axes.spines.top": False,
         "axes.spines.right": False,
-        "axes.edgecolor": "#444444",
-        "axes.linewidth": 0.8,
-        "xtick.color": "#333333",
-        "ytick.color": "#333333",
-        "text.color": "#222222",
+        "axes.edgecolor": "#000000",
+        "axes.linewidth": 1.5,
+        "xtick.color": "#000000",
+        "ytick.color": "#000000",
+        "xtick.major.width": 1.5,
+        "ytick.major.width": 1.5,
+        "xtick.major.size": 4.5,
+        "ytick.major.size": 4.5,
+        "xtick.direction": "out",
+        "ytick.direction": "out",
+        "text.color": "#000000",
         "figure.facecolor": "white",
-        "axes.facecolor": "#FAFAFA",
+        "axes.facecolor": "white",
     }
 )
 
@@ -289,8 +302,12 @@ def _delta_from_best(
 def _systems_with_metric(
     cleaned: dict[str, pd.DataFrame], sys_names: list[str], col: str
 ) -> list[str]:
-    """Return the subset of systems whose CSV contains ``col``."""
-    return [s for s in sys_names if col in cleaned[s].columns]
+    """Return the subset of systems with at least one non-NaN value for ``col``."""
+    return [
+        s
+        for s in sys_names
+        if col in cleaned[s].columns and bool(cleaned[s][col].notna().any())
+    ]
 
 
 def _valid_benchmarks_for_metric(
@@ -335,8 +352,6 @@ def plot_overall_vs_best(
         scale = float(spec["scale"])
         direction = str(spec["direction"])
         unit = str(spec["unit"])
-        raw_unit = str(spec["raw_unit"])
-        fmt = str(spec["fmt"])
 
         active_sys = _systems_with_metric(cleaned, sys_names, col)
         valid_b = _valid_benchmarks_for_metric(cleaned, common, active_sys, col)
@@ -354,32 +369,26 @@ def plot_overall_vs_best(
         ax.bar(
             x,
             bar_vals,
-            width=0.58,
+            width=0.56,
             color=colors,
-            alpha=0.88,
-            edgecolor="white",
-            linewidth=0.8,
+            alpha=0.80,
+            edgecolor="none",
             zorder=3,
         )
-        ax.axhline(0.0, color="#222222", linewidth=1.3, zorder=4)
+        ax.axhline(0.0, color="#000000", linewidth=1.2, zorder=4)
 
-        # Compute clean y-limits so labels and star markers have breathing room
         finite_deltas = deltas[~np.isnan(deltas)]
         max_abs = float(np.max(np.abs(finite_deltas))) if len(finite_deltas) else 1.0
         if max_abs < 1e-9:
             max_abs = 1.0
         if direction == "higher":
-            ax.set_ylim(-max_abs * 1.38, max_abs * 0.38)
-            ax.axhspan(0.0, max_abs * 0.38, color="#2A9D8F", alpha=0.07, zorder=0)
-            arrow_txt = "↑ higher is better  (0 = best; others fall below)"
+            ax.set_ylim(-max_abs * 1.25, max_abs * 0.25)
+            arrow_txt = "higher is better"
         else:
-            ax.set_ylim(-max_abs * 0.34, max_abs * 1.38)
-            ax.axhspan(-max_abs * 0.34, 0.0, color="#2A9D8F", alpha=0.07, zorder=0)
-            arrow_txt = "↓ lower is better  (0 = best; others rise above)"
+            ax.set_ylim(-max_abs * 0.25, max_abs * 1.25)
+            arrow_txt = "lower is better"
 
-        for idx, (val, d, best_flag) in enumerate(
-            zip(means, deltas, is_best, strict=True)
-        ):
+        for idx, (val, best_flag) in enumerate(zip(means, is_best, strict=True)):
             if np.isnan(val):
                 y_off = -8 if direction == "higher" else 8
                 va = "top" if direction == "higher" else "bottom"
@@ -390,74 +399,59 @@ def plot_overall_vs_best(
                     textcoords="offset points",
                     ha="center",
                     va=va,
-                    fontsize=8.2,
-                    style="italic",
-                    color="#777777",
+                    fontsize=9.0,
+                    color="#64748B",
                 )
-                continue
-            raw_str = f"{fmt.format(val)}{raw_unit}"
-            if best_flag:
+            elif best_flag:
                 ax.scatter(
                     [idx],
                     [0.0],
                     marker="*",
-                    s=240,
-                    color="#F4A261",
-                    edgecolors="#222222",
+                    s=200,
+                    color=colors[idx],
+                    edgecolors="#000000",
                     linewidths=0.9,
                     zorder=6,
                 )
-                y_off = 10 if direction == "higher" else -12
-                va = "bottom" if direction == "higher" else "top"
-                ax.annotate(
-                    f"BEST (0)\n{raw_str}",
-                    xy=(idx, 0.0),
-                    xytext=(0, y_off),
-                    textcoords="offset points",
-                    ha="center",
-                    va=va,
-                    fontsize=8.1,
-                    fontweight="bold",
-                    color="#111111",
-                )
-            else:
-                va = "top" if direction == "higher" else "bottom"
-                y_off = -5 if direction == "higher" else 5
-                delta_lbl = (
-                    f"{d:+.2f}{unit}\n({raw_str})"
-                    if unit in ("°", "s")
-                    else f"{d:+.2f} {unit}\n({raw_str})"
-                )
-                ax.annotate(
-                    delta_lbl,
-                    xy=(idx, d),
-                    xytext=(0, y_off),
-                    textcoords="offset points",
-                    ha="center",
-                    va=va,
-                    fontsize=7.8,
-                    color="#222222",
-                )
 
         ax.set_xticks(x)
-        ax.set_xticklabels(sys_names, fontsize=9.0, fontweight="bold")
-        ax.set_ylabel(f"Diff from Best Mean ({unit})", fontsize=9.2)
+        ax.set_xticklabels(sys_names, fontsize=10.5)
+        ax.tick_params(axis="y", labelsize=10)
+        ax.set_ylabel(f"Diff from Best Mean ({unit})", fontsize=10.5)
         ax.set_title(
-            f"{spec['title']}  (n={len(valid_b)})\n{arrow_txt}",
-            fontsize=10.3,
-            fontweight="bold",
+            f"{spec['title']} (n={len(valid_b)})\n({arrow_txt})",
+            fontsize=11.0,
             pad=8,
         )
-        ax.grid(axis="y", linestyle=":", alpha=0.45, zorder=0)
+
+    star_handle = mlines.Line2D(
+        [],
+        [],
+        color="none",
+        marker="*",
+        markerfacecolor="#FFFFFF",
+        markeredgecolor="#000000",
+        markersize=10.0,
+        label="Best System Mean (0)",
+    )
+    fig.legend(
+        handles=[star_handle],
+        loc="lower center",
+        frameon=True,
+        facecolor="white",
+        edgecolor="#cccccc",
+        framealpha=0.95,
+        fontsize=9.5,
+        bbox_to_anchor=(0.5, 0.01),
+    )
 
     fig.suptitle(
-        f"Overall System Comparison Across All {len(common)} Matched Benchmarks\n"
-        "0 Line = Best-Performing System Mean in Each Metric",
+        f"Overall System Comparison Across {len(common)} Matched Benchmarks "
+        "(0 = Best Mean)",
         fontsize=13.5,
-        fontweight="bold",
         y=0.98,
     )
-    fig.tight_layout(rect=[0.0, 0.01, 1.0, 0.93])
+    fig.tight_layout(rect=[0.0, 0.05, 1.0, 0.94])
     out = output_dir / "01_overall_vs_best.png"
     fig.savefig(out, dpi=200)
     plt.close(fig)
@@ -539,9 +533,8 @@ def plot_suite_breakdown_vs_best(
                 vals,
                 width=bar_w * 0.9,
                 color=SYSTEM_COLORS.get(s_name, "#555555"),
-                alpha=0.88,
-                edgecolor="white",
-                linewidth=0.5,
+                alpha=0.80,
+                edgecolor="none",
                 label=s_name,
                 zorder=3,
             )
@@ -555,55 +548,38 @@ def plot_suite_breakdown_vs_best(
                         [bx],
                         [0.0],
                         marker="*",
-                        s=105,
+                        s=115,
                         color=SYSTEM_COLORS.get(s_name, "#555555"),
-                        edgecolors="#111111",
+                        edgecolors="#000000",
                         linewidths=0.7,
                         zorder=6,
                     )
-                else:
-                    va = "top" if direction == "higher" else "bottom"
-                    y_off = -3 if direction == "higher" else 3
-                    ax.annotate(
-                        f"{dv:+.1f}",
-                        xy=(bx, dv),
-                        xytext=(0, y_off),
-                        textcoords="offset points",
-                        ha="center",
-                        va=va,
-                        fontsize=6.8,
-                        rotation=90 if len(sys_names) >= 5 else 0,
-                        color="#222222",
-                    )
 
-        ax.axhline(0.0, color="#222222", linewidth=1.2, zorder=4)
-        ax.axvline(0.5, color="#AAAAAA", linestyle="--", linewidth=0.9, alpha=0.75)
+        ax.axhline(0.0, color="#000000", linewidth=1.2, zorder=4)
+        ax.axvline(0.5, color="#CBD5E1", linestyle="--", linewidth=1.0, alpha=0.9)
 
         max_abs = max((abs(v) for v in all_deltas), default=1.0)
         if max_abs < 1e-9:
             max_abs = 1.0
         if direction == "higher":
-            ax.set_ylim(-max_abs * 1.38, max_abs * 0.22)
-            ax.axhspan(0.0, max_abs * 0.22, color="#2A9D8F", alpha=0.06, zorder=0)
-            arrow_txt = "↑ higher is better (★ on 0 = suite best)"
+            ax.set_ylim(-max_abs * 1.22, max_abs * 0.22)
+            arrow_txt = "higher is better"
         else:
-            ax.set_ylim(-max_abs * 0.22, max_abs * 1.38)
-            ax.axhspan(-max_abs * 0.22, 0.0, color="#2A9D8F", alpha=0.06, zorder=0)
-            arrow_txt = "↓ lower is better (★ on 0 = suite best)"
+            ax.set_ylim(-max_abs * 0.22, max_abs * 1.22)
+            arrow_txt = "lower is better"
 
         ax.set_xticks(x)
         ax.set_xticklabels(
             [f"{g}\n(n={n_g})" for g, n_g in zip(groups, group_counts, strict=True)],
-            fontsize=8.5,
+            fontsize=9.5,
         )
-        ax.set_ylabel(f"Mean Diff from Suite Best ({unit})", fontsize=9.2)
+        ax.tick_params(axis="y", labelsize=10)
+        ax.set_ylabel(f"Mean Diff from Suite Best ({unit})", fontsize=10.5)
         ax.set_title(
-            f"{spec['title']} by Suite\n{arrow_txt}",
-            fontsize=10.6,
-            fontweight="bold",
+            f"{spec['title']} by Suite ({arrow_txt})",
+            fontsize=11.5,
             pad=8,
         )
-        ax.grid(axis="y", linestyle=":", alpha=0.45, zorder=0)
 
     handles, labels = axes[0, 0].get_legend_handles_labels()
     star_handle = mlines.Line2D(
@@ -611,8 +587,8 @@ def plot_suite_breakdown_vs_best(
         [],
         color="none",
         marker="*",
-        markerfacecolor="#F4A261",
-        markeredgecolor="#111111",
+        markerfacecolor="#FFFFFF",
+        markeredgecolor="#000000",
         markersize=9.5,
         label="Suite Best (0)",
     )
@@ -623,15 +599,15 @@ def plot_suite_breakdown_vs_best(
         ncol=len(sys_names) + 1,
         frameon=True,
         facecolor="white",
-        edgecolor="#CCCCCC",
-        fontsize=9.3,
+        edgecolor="#cccccc",
+        framealpha=0.95,
+        fontsize=9.8,
         bbox_to_anchor=(0.5, 0.01),
     )
 
     fig.suptitle(
         "Mean Performance Gap Relative to Suite Best Across Benchmark Suites",
         fontsize=13.5,
-        fontweight="bold",
         y=0.98,
     )
     fig.tight_layout(rect=[0.0, 0.06, 1.0, 0.94])
@@ -657,10 +633,16 @@ def plot_per_benchmark_distributions(
         Path to saved figure.
     """
     sys_names = list(cleaned.keys())
-    fig, axes = plt.subplots(2, 4, figsize=(20.5, 9.8), dpi=200)
+    selected_specs = [
+        METRIC_SPECS[0],  # Accuracy
+        METRIC_SPECS[1],  # Matching Steps
+        METRIC_SPECS[2],  # Rotation Error (Reported)
+        METRIC_SPECS[5],  # Timeout MLH Rate
+    ]
+    fig, axes = plt.subplots(1, len(selected_specs), figsize=(17.0, 5.0), dpi=200)
     rng = np.random.default_rng(42)
 
-    for ax, spec in zip(axes.flat, METRIC_SPECS, strict=True):
+    for ax, spec in zip(axes.flat, selected_specs, strict=True):
         col = str(spec["col"])
         scale = float(spec["scale"])
         direction = str(spec["direction"])
@@ -674,7 +656,6 @@ def plot_per_benchmark_distributions(
         )
         best_per_b = mat.max(axis=1) if direction == "higher" else mat.min(axis=1)
         gaps = mat.sub(best_per_b, axis=0)
-        cats = [categorize_benchmark(b) for b in valid_b]
 
         all_vals = gaps.to_numpy().ravel()
         max_abs = float(np.nanmax(np.abs(all_vals))) if len(all_vals) else 1.0
@@ -690,109 +671,69 @@ def plot_per_benchmark_distributions(
                     textcoords="offset points",
                     ha="center",
                     va="top" if direction == "higher" else "bottom",
-                    fontsize=8.2,
-                    style="italic",
-                    color="#777777",
+                    fontsize=9.0,
+                    color="#64748B",
                 )
                 continue
             vals = gaps[s_name].to_numpy()
+            sys_color = SYSTEM_COLORS.get(s_name, "#555555")
             bp = ax.boxplot(
                 [vals],
                 positions=[idx],
-                widths=0.45,
+                widths=0.46,
                 patch_artist=True,
                 showfliers=False,
                 zorder=2,
-                medianprops={"color": "#222222", "linewidth": 1.5, "linestyle": "--"},
-                whiskerprops={"color": "#777777", "linewidth": 0.9},
-                capprops={"color": "#777777", "linewidth": 0.9},
+                medianprops={"color": "#000000", "linewidth": 1.5, "linestyle": "--"},
+                whiskerprops={"color": "#64748B", "linewidth": 0.9},
+                capprops={"color": "#64748B", "linewidth": 0.9},
             )
-            bp["boxes"][0].set_facecolor(SYSTEM_COLORS.get(s_name, "#555555"))
-            bp["boxes"][0].set_alpha(0.20)
-            bp["boxes"][0].set_edgecolor(SYSTEM_COLORS.get(s_name, "#555555"))
+            bp["boxes"][0].set_facecolor(sys_color)
+            bp["boxes"][0].set_alpha(0.22)
+            bp["boxes"][0].set_edgecolor(sys_color)
             bp["boxes"][0].set_linewidth(1.1)
 
-            jitter = rng.uniform(-0.14, 0.14, size=len(vals))
-            for cat in CATEGORY_ORDER:
-                mask = np.array([c == cat for c in cats])
-                if mask.any():
-                    ax.scatter(
-                        idx + jitter[mask],
-                        vals[mask],
-                        color=CATEGORY_COLORS[cat],
-                        s=22,
-                        alpha=0.80,
-                        edgecolors="white",
-                        linewidths=0.35,
-                        zorder=4,
-                    )
+            jitter = rng.uniform(-0.15, 0.15, size=len(vals))
+            ax.scatter(
+                idx + jitter,
+                vals,
+                color=sys_color,
+                s=28,
+                alpha=0.55,
+                edgecolors="white",
+                linewidths=0.4,
+                zorder=4,
+            )
 
             mean_v = float(np.mean(vals))
-            n_wins = int(np.sum(np.isclose(vals, 0.0, atol=1e-9)))
             ax.scatter(
                 [idx],
                 [mean_v],
                 marker="D",
-                s=44,
+                s=48,
                 color="white",
-                edgecolors="#111111",
+                edgecolors="#000000",
                 linewidths=1.5,
                 zorder=6,
             )
-            ax.annotate(
-                f"μ={mean_v:+.2f}\n({n_wins}/{len(vals)} best)",
-                xy=(idx, 1.0 if direction == "higher" else 0.0),
-                xycoords=("data", "axes fraction"),
-                xytext=(0, -4 if direction == "higher" else 4),
-                textcoords="offset points",
-                ha="center",
-                va="top" if direction == "higher" else "bottom",
-                fontsize=7.1,
-                bbox={
-                    "boxstyle": "round,pad=0.18",
-                    "facecolor": "white",
-                    "edgecolor": SYSTEM_COLORS.get(s_name, "#888888"),
-                    "alpha": 0.9,
-                    "linewidth": 0.7,
-                },
-            )
 
-        ax.axhline(0.0, color="#222222", linewidth=1.1, zorder=1)
+        ax.axhline(0.0, color="#000000", linewidth=1.2, zorder=1)
         if direction == "higher":
-            ax.set_ylim(-max_abs * 1.15, max_abs * 0.42)
-            arrow_txt = "↑ 0 = best on benchmark (closer to 0 is better)"
+            ax.set_ylim(-max_abs * 1.15, max_abs * 0.18)
         else:
-            ax.set_ylim(-max_abs * 0.42, max_abs * 1.15)
-            arrow_txt = "↓ 0 = best on benchmark (closer to 0 is better)"
+            ax.set_ylim(-max_abs * 0.18, max_abs * 1.15)
 
         ax.set_xlim(-0.55, len(sys_names) - 0.45)
         ax.set_xticks(range(len(sys_names)))
-        ax.set_xticklabels(sys_names, fontsize=8.8, fontweight="bold")
-        ax.set_ylabel(f"Gap vs. Benchmark Best ({unit})", fontsize=9.0)
+        ax.set_xticklabels(sys_names, fontsize=11.0)
+        ax.tick_params(axis="y", labelsize=10.0)
+        ax.set_ylabel(f"Gap vs. Benchmark Best ({unit})", fontsize=11.0)
         ax.set_title(
-            f"{spec['title']}  (n={len(valid_b)})\n{arrow_txt}",
-            fontsize=10.1,
-            fontweight="bold",
+            f"{spec['title']} (n={len(valid_b)})\n(0 = benchmark best)",
+            fontsize=11.5,
             pad=8,
         )
-        ax.grid(axis="y", linestyle=":", alpha=0.45, zorder=0)
 
-    active_cats = [
-        c for c in CATEGORY_ORDER if any(categorize_benchmark(b) == c for b in common)
-    ]
-    cat_handles = [
-        mlines.Line2D(
-            [],
-            [],
-            color="none",
-            marker="o",
-            markerfacecolor=CATEGORY_COLORS[c],
-            markeredgecolor="white",
-            markersize=7.5,
-            label=f"{c} (n={sum(categorize_benchmark(b) == c for b in common)})",
-        )
-        for c in active_cats
-    ]
     stat_handles = [
         mlines.Line2D(
             [],
@@ -800,7 +741,7 @@ def plot_per_benchmark_distributions(
             color="none",
             marker="D",
             markerfacecolor="white",
-            markeredgecolor="#111111",
+            markeredgecolor="#000000",
             markeredgewidth=1.5,
             markersize=6.5,
             label="Mean Gap",
@@ -808,31 +749,30 @@ def plot_per_benchmark_distributions(
         mlines.Line2D(
             [],
             [],
-            color="#222222",
+            color="#000000",
             linestyle="--",
             linewidth=1.5,
             label="Median",
         ),
     ]
     fig.legend(
-        handles=cat_handles + stat_handles,
+        handles=stat_handles,
         loc="lower center",
-        ncol=7,
+        ncol=2,
         frameon=True,
         facecolor="white",
-        edgecolor="#CCCCCC",
-        fontsize=8.8,
+        edgecolor="#cccccc",
+        framealpha=0.95,
+        fontsize=9.5,
         bbox_to_anchor=(0.5, 0.01),
     )
 
     fig.suptitle(
-        "Per-Benchmark Distribution of Gaps Relative to Each Benchmark's Best System\n"
-        "Shows Mean Gap (◆), Median (--), and How Often Each System Achieves/Ties Best",
-        fontsize=13.0,
-        fontweight="bold",
+        "Per-Benchmark Distribution of Gaps Relative to Each Benchmark's Best System",
+        fontsize=13.5,
         y=0.98,
     )
-    fig.tight_layout(rect=[0.0, 0.06, 1.0, 0.93])
+    fig.tight_layout(rect=[0.0, 0.09, 1.0, 0.93])
     out = output_dir / "03_per_benchmark_distributions.png"
     fig.savefig(out, dpi=200)
     plt.close(fig)
@@ -942,57 +882,57 @@ def plot_ycb_per_benchmark_matrix(
                 val = row[c_i]
                 if np.isnan(val):
                     ax.text(
-                        c_i, r_i, "N/A",
-                        ha="center", va="center", fontsize=8.0, color="#777777",
-                        style="italic",
+                        c_i,
+                        r_i,
+                        "N/A",
+                        ha="center",
+                        va="center",
+                        fontsize=9.0,
+                        color="#64748B",
                     )
                 else:
                     is_best = np.isclose(val, best_v, atol=1e-9)
                     ax.text(
-                        c_i, r_i,
+                        c_i,
+                        r_i,
                         fmt.format(val),
-                        ha="center", va="center",
-                        fontsize=8.4,
-                        fontweight="bold" if is_best else "normal",
-                        color="#0B3D2E" if is_best else "#222222",
+                        ha="center",
+                        va="center",
+                        fontsize=9.2,
+                        color="#000000" if is_best else "#333333",
                     )
 
         # Horizontal category dividers
         for r_i in range(1, len(ycb_b)):
             if categorize_benchmark(ycb_b[r_i]) != categorize_benchmark(ycb_b[r_i - 1]):
-                ax.axhline(r_i - 0.5, color="#333333", linewidth=1.3)
+                ax.axhline(r_i - 0.5, color="#000000", linewidth=1.3)
 
         ax.set_xticks(range(len(sys_names)))
-        ax.set_xticklabels(sys_names, fontsize=8.5, fontweight="bold")
+        ax.set_xticklabels(sys_names, fontsize=10.0)
         ax.xaxis.tick_top()
-        ax.set_title(title, fontsize=10.2, fontweight="bold", pad=26)
+        ax.tick_params(top=False, bottom=False, left=False)
+        ax.set_title(title, fontsize=11.0, pad=26)
 
         if ax_idx == 0:
             ax.set_yticks(range(len(ycb_b)))
-            ax.set_yticklabels(
-                [short_benchmark_label(b) for b in ycb_b], fontsize=8.5
-            )
+            ax.set_yticklabels([short_benchmark_label(b) for b in ycb_b], fontsize=9.5)
             for tick, b in zip(ax.get_yticklabels(), ycb_b, strict=True):
                 tick.set_color(CATEGORY_COLORS[categorize_benchmark(b)])
-                tick.set_fontweight("bold")
         else:
             ax.set_yticks(range(len(ycb_b)))
             ax.set_yticklabels([])
 
         for spine in ax.spines.values():
             spine.set_visible(True)
-            spine.set_color("#CCCCCC")
+            spine.set_color("#cccccc")
+            spine.set_linewidth(1.0)
 
     fig.suptitle(
-        "Per-Benchmark Raw Results Across All YCB Runs "
-        "(Bold = Row Best; Green → Red = Best → Worst)\n"
-        "Includes runs where one system is missing/in-progress "
-        "or lacks newer metrics (N/A)",
-        fontsize=12.8,
-        fontweight="bold",
+        "Per-Benchmark Raw Results Across YCB Runs (Green = Best, Red = Worst)",
+        fontsize=13.5,
         y=0.985,
     )
-    fig.tight_layout(rect=[0.0, 0.01, 1.0, 0.93])
+    fig.tight_layout(rect=[0.0, 0.01, 1.0, 0.94])
     out = output_dir / "04_ycb_per_benchmark_table.png"
     fig.savefig(out, dpi=200)
     plt.close(fig)
@@ -1069,7 +1009,7 @@ def main() -> None:
         / "results"
         / "AAP_analysis"
         / "script_outputs"
-        / "v16_analysis",
+        / "v18_analysis",
         help="Directory where plots and summary CSVs will be saved.",
     )
     args = parser.parse_args()
