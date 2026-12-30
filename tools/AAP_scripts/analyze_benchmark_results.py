@@ -785,28 +785,21 @@ def plot_per_benchmark_distributions(
 
 def plot_ycb_per_benchmark_matrix(
     cleaned: dict[str, pd.DataFrame],
+    common: list[str],
     output_dir: Path,
 ) -> Path:
-    """Visual heatmap table of Accuracy, Steps, Rotation Error, and Timeout MLH Rate.
+    """Visual heatmap table of Accuracy, Steps, Rotation Error, and Used MLH %.
 
-    Uses discrete TBP colors per row after rounding to the displayed precision:
-    ``TBP_GREEN`` for best (including ties), red for worst, and
-    ``TBP_GOLD`` for intermediate values.
+    Includes all matched benchmarks used in Figure 3, using discrete colors per
+    row after rounding to the displayed precision: ``TBP_GREEN`` for best
+    (including ties), ``TBP_RED`` for worst, and ``TBP_GOLD`` for intermediate
+    values.
 
     Returns:
         Path to saved figure.
     """
     sys_names = list(cleaned.keys())
-    all_b = sorted(set.union(*(set(d.index) for d in cleaned.values())))
-    ycb_b = [
-        b
-        for b in all_b
-        if any(tok in b for tok in ("10simobj", "77obj", "10distinctobj"))
-        and "5lms" not in b
-        and sum(b in cleaned[s].index for s in sys_names) >= len(sys_names) - 1
-    ]
-    cat_rank = {"YCB-10sim": 0, "YCB-77": 1, "YCB-10dist": 2}
-    ycb_b.sort(key=lambda b: (cat_rank[categorize_benchmark(b)], b))
+    benchmarks = list(common)
 
     panels = [
         (
@@ -840,17 +833,17 @@ def plot_ycb_per_benchmark_matrix(
     norm_bins = BoundaryNorm([-0.5, 0.5, 1.5, 2.5], cmap.N)
 
     fig, axes = plt.subplots(
-        1, len(panels), figsize=(18.0, max(7.5, 0.48 * len(ycb_b) + 2.2)), dpi=200
+        1, len(panels), figsize=(18.0, max(8.0, 0.42 * len(benchmarks) + 2.4)), dpi=200
     )
 
     for ax_idx, (ax, (col, title, direction, fmt)) in enumerate(
         zip(axes, panels, strict=True)
     ):
-        raw = np.full((len(ycb_b), len(sys_names)), np.nan)
-        rounded = np.full((len(ycb_b), len(sys_names)), np.nan)
-        tier = np.full((len(ycb_b), len(sys_names)), np.nan)
+        raw = np.full((len(benchmarks), len(sys_names)), np.nan)
+        rounded = np.full((len(benchmarks), len(sys_names)), np.nan)
+        tier = np.full((len(benchmarks), len(sys_names)), np.nan)
 
-        for r_i, b in enumerate(ycb_b):
+        for r_i, b in enumerate(benchmarks):
             for c_i, s in enumerate(sys_names):
                 if b in cleaned[s].index and col in cleaned[s].columns:
                     val = float(cleaned[s].loc[b, col])
@@ -869,13 +862,13 @@ def plot_ycb_per_benchmark_matrix(
                     if np.isclose(row[c_i], best_v, atol=1e-9):
                         tier[r_i, c_i] = 2.0  # best (TBP_GREEN), including all-way ties
                     elif np.isclose(row[c_i], worst_v, atol=1e-9):
-                        tier[r_i, c_i] = 0.0  # worst (TBP_PINK)
+                        tier[r_i, c_i] = 0.0  # worst (TBP_RED)
                     else:
                         tier[r_i, c_i] = 1.0  # middle (TBP_GOLD)
 
         ax.imshow(tier, cmap=cmap, norm=norm_bins, aspect="auto", alpha=0.45)
 
-        for r_i in range(len(ycb_b)):
+        for r_i in range(len(benchmarks)):
             for c_i in range(len(sys_names)):
                 val = raw[r_i, c_i]
                 if np.isnan(val):
@@ -901,8 +894,10 @@ def plot_ycb_per_benchmark_matrix(
                     )
 
         # Horizontal category dividers
-        for r_i in range(1, len(ycb_b)):
-            if categorize_benchmark(ycb_b[r_i]) != categorize_benchmark(ycb_b[r_i - 1]):
+        for r_i in range(1, len(benchmarks)):
+            if categorize_benchmark(benchmarks[r_i]) != categorize_benchmark(
+                benchmarks[r_i - 1]
+            ):
                 ax.axhline(r_i - 0.5, color="#000000", linewidth=1.3)
 
         ax.set_xticks(range(len(sys_names)))
@@ -912,12 +907,14 @@ def plot_ycb_per_benchmark_matrix(
         ax.set_title(title, fontsize=11.0, pad=26)
 
         if ax_idx == 0:
-            ax.set_yticks(range(len(ycb_b)))
-            ax.set_yticklabels([short_benchmark_label(b) for b in ycb_b], fontsize=9.5)
-            for tick, b in zip(ax.get_yticklabels(), ycb_b, strict=True):
-                tick.set_color(CATEGORY_COLORS[categorize_benchmark(b)])
+            ax.set_yticks(range(len(benchmarks)))
+            ax.set_yticklabels(
+                [short_benchmark_label(b) for b in benchmarks],
+                fontsize=9.5,
+                color="#000000",
+            )
         else:
-            ax.set_yticks(range(len(ycb_b)))
+            ax.set_yticks(range(len(benchmarks)))
             ax.set_yticklabels([])
 
         for spine in ax.spines.values():
@@ -926,12 +923,12 @@ def plot_ycb_per_benchmark_matrix(
             spine.set_linewidth(1.0)
 
     fig.suptitle(
-        "Per-Benchmark Raw Results Across YCB Runs "
+        f"Per-Benchmark Raw Results Across All {len(benchmarks)} Matched Benchmarks "
         "(Green = Best, Gold = Middle, Red = Worst)",
         fontsize=13.5,
         y=0.985,
     )
-    fig.tight_layout(rect=[0.0, 0.01, 1.0, 0.94])
+    fig.tight_layout(rect=[0.0, 0.01, 1.0, 0.955])
     out = output_dir / "04_ycb_per_benchmark_table.png"
     fig.savefig(out, dpi=200)
     plt.close(fig)
@@ -1035,7 +1032,7 @@ def main() -> None:
         plot_overall_vs_best(cleaned, common, args.output_dir),
         plot_suite_breakdown_vs_best(cleaned, common, args.output_dir),
         plot_per_benchmark_distributions(cleaned, common, args.output_dir),
-        plot_ycb_per_benchmark_matrix(cleaned, args.output_dir),
+        plot_ycb_per_benchmark_matrix(cleaned, common, args.output_dir),
     ]
 
     summary_df = build_summary_table(cleaned, common)
